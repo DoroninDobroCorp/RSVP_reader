@@ -1,12 +1,12 @@
-const CACHE_NAME = 'hummingread-reader-v62';
-const ASSET_VERSION = 'v=62';
+const CACHE_NAME = 'hummingread-reader-v63';
+const ASSET_VERSION = 'v=63';
 const APP_SHELL = [
   './lite.html',
-  './lite.css?v=62',
-  './lite.js?v=62',
-  './lite-core.js?v=62',
-  './lite-base-url.js?v=62',
-  './lite-web-boot.js?v=62',
+  './lite.css?v=63',
+  './lite.js?v=63',
+  './lite-core.js?v=63',
+  './lite-base-url.js?v=63',
+  './lite-web-boot.js?v=63',
   './',
   './index.html',
   './privacy.html',

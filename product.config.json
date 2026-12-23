@@ -8,12 +8,12 @@
     "es": "RSVP, una palabra a la vez"
   },
   "urls": {
-    "support": "https://hummingread.31.220.90.37.sslip.io/support.html",
-    "privacy": "https://hummingread.31.220.90.37.sslip.io/privacy.html",
-    "marketingSite": "https://hummingread.31.220.90.37.sslip.io/",
+    "support": "https://hummingread.website/support.html",
+    "privacy": "https://hummingread.website/privacy.html",
+    "marketingSite": "https://hummingread.website/",
     "chromeWebStore": "https://example.invalid/hummingread-chrome-store-pending",
     "appStore": "https://example.invalid/hummingread-app-store-pending",
-    "publicArticleApiBase": "https://hummingread.31.220.90.37.sslip.io/"
+    "publicArticleApiBase": "https://hummingread.website/"
   },
   "versions": {
     "web": "2.0.0",
@@ -44,7 +44,7 @@
   },
   "supportEmail": "vladimir_doronin@icloud.com",
   "website": {
-    "baseUrl": "https://hummingread.31.220.90.37.sslip.io/about/",
+    "baseUrl": "https://hummingread.website/about/",
     "sourceUrl": "https://github.com/DoroninDobroCorp/RSVP_reader/tree/mission/android-r5-recovery-20260814",
     "donationUrl": null,
     "indexable": true

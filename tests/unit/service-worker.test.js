@@ -50,8 +50,8 @@ test('service worker never takes pages of an older release from the HTTP cache',
   const precached = [];
   const navigations = [];
   const stored = new Map([
-    ['https://reader.example/lite.js?v=61', 'old'],
-    ['https://reader.example/lite.js?v=62', 'new']
+    ['https://reader.example/lite.js?v=62', 'old'],
+    ['https://reader.example/lite.js?v=63', 'new']
   ]);
   const cache = {
     async addAll(requests) { precached.push(...requests); },
@@ -86,5 +86,5 @@ test('service worker never takes pages of an older release from the HTTP cache',
   await context.handleNavigation({ url: 'https://reader.example/lite.html?lang=ru', mode: 'navigate' });
   assert.deepEqual(navigations, ['no-cache']);
 
-  assert.equal(await context.matchAssetInCache({ url: 'https://reader.example/lite.js?v=62' }), 'new');
+  assert.equal(await context.matchAssetInCache({ url: 'https://reader.example/lite.js?v=63' }), 'new');
 });
