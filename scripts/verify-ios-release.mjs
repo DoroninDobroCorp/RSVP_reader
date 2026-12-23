@@ -34,7 +34,7 @@ for(const path of ['ios/App/CapApp-SPM/Package.resolved','ios/App/App.xcodeproj/
 assert.ok(index.includes('data-platform="native"'));
 if(productConfig.ios.readerUi==='lite'){
  assert.ok(index.includes('data-reader-ui="lite"'));
- assert.ok(!index.includes('lite-core.js') && !index.includes('lite-base-url.js'));
+ assert.ok(!index.includes('lite-core.js') && !index.includes('lite-base-url.js') && !index.includes('lite-web-boot.js'));
  assert.ok(!index.includes('full.html'), 'iOS reader must not expose the legacy full interface');
  assert.ok((await read('ios/App/App/public/lite.js')).includes('nativePrivacy'));
 }

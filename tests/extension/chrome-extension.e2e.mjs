@@ -464,6 +464,8 @@ try {
     await reader.bringToFront();
     await reader.locator('#quickSendReaderBtn').click();
     const website = await waitForWebsitePayload(deepContext, selectedText);
+    // The site hands the text to the browser reader (lite.html?book=...), which starts speed reading.
+    await website.waitForURL(/\/lite\.html\?book=/u, { timeout: 15_000 });
     await website.waitForSelector('#rsvpReadingSection:not([hidden])', { timeout: 15_000 });
     assert.equal(await website.locator('#rsvpBookTitle').textContent(), 'Deep Reader Test');
     assert.equal(await website.locator('#textInput').inputValue(), selectedText);

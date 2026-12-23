@@ -26,6 +26,12 @@ module.exports = defineConfig({
 
   use: {
     baseURL: testOrigin,
+    // Existing specs test the classic reader screens; the browser reader has its own spec
+    // (tests/test-web-reader.spec.js) that clears this opt-out with test.use.
+    storageState: {
+      cookies: [],
+      origins: [{ origin: testOrigin, localStorage: [{ name: "hummingread_reader", value: "classic" }] }],
+    },
     trace: "off",
     screenshot: "off",
     video: "off",

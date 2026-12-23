@@ -11,6 +11,7 @@ const files = [
     'lite.html',
     'lite.css',
     'lite.js',
+    'lite-web-boot.js',
     'index.html',
     'reset.html',
     'privacy.html',

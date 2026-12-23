@@ -16,6 +16,7 @@ for (const relativePath of [
     'lite.js',
     'lite-core.js',
     'lite-base-url.js',
+    'lite-web-boot.js',
     'downloads',
     'about',
     'reset.html',

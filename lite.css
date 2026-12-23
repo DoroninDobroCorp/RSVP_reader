@@ -103,3 +103,8 @@ input[type=range]::-moz-range-thumb{height:20px;width:20px;border:0;border-radiu
 
 /* Footnote markers: raised, quiet and glued to their word. */
 .inline-note{font-size:.72em;padding:6px 3px;margin:-6px 0;text-decoration:none}
+
+/* Browser entry from the site (lite-web-boot.js): hold the page until the book is open. */
+html[data-lite-book=pending] main{visibility:hidden}
+/* The text box is focused programmatically when a book opens; it is a scroller, not a control. */
+html:not([data-platform=native]) .normal-text[data-quiet-focus]:focus{outline:none}

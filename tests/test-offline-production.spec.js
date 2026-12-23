@@ -261,17 +261,56 @@ self.addEventListener('fetch',event=>{
     await expect(page.locator('body')).toHaveAttribute('data-ready','true');
     const oldCaches=await page.evaluate(()=>caches.keys());
     expect(oldCaches).toContain('hummingread-reader-v55');
-    expect(oldCaches).not.toContain('hummingread-reader-v61');
+    expect(oldCaches).not.toContain('hummingread-reader-v62');
     await expect(page.locator('html')).toHaveAttribute('lang','ru');
     currentWorker=true;
     const reloaded=page.waitForEvent('framenavigated',{predicate:frame=>frame===page.mainFrame()});
     await page.evaluate(async()=>{const r=await navigator.serviceWorker.getRegistration();await r.update();});
     await reloaded;
     await expect(page.locator('body')).toHaveAttribute('data-ready','true');
-    await expect.poll(()=>page.evaluate(()=>caches.keys())).toContain('hummingread-reader-v61');
+    await expect.poll(()=>page.evaluate(()=>caches.keys())).toContain('hummingread-reader-v62');
     expect(await page.evaluate(()=>caches.keys())).not.toContain('hummingread-reader-v55');
     await page.locator('#tryDemoBtn').click();await expect(page.locator('#normalReadingSection')).toBeVisible();
     await page.locator('#startRSVPBtn').click();expect(await page.evaluate(()=>rsvpReader.isPlaying)).toBe(false);await page.locator('#playPauseBtn').click();await expect.poll(()=>page.evaluate(()=>rsvpReader.isPlaying)).toBe(true);
     expect(errors).toEqual([]);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+});
+
+test.describe('browser reader handoff while offline', () => {
+  // The config opts every spec into the classic reader; this block exercises the browser reader.
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  for (const base of ['/', '/rsvp/']) {
+    test(`a pasted book opens in lite.html offline from ${base}`, async ({ page, context }) => {
+      await page.goto(`${base}?offline-handoff=${Date.now()}`);
+      await page.waitForFunction(() => Boolean(window.rsvpReader));
+      await page.evaluate(async () => {
+        await window.rsvpReader.ready;
+        if ('serviceWorker' in navigator) await navigator.serviceWorker.ready;
+      });
+      await page.reload();
+      await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
+
+      // Online once: the reader page and its scripts are cached by the worker.
+      await page.locator('#textInput').fill('Offline reader alpha one two three four five six.');
+      await page.locator('#startReadingBtn').click();
+      await page.waitForURL(/\/lite\.html\?book=/);
+      await expect(page.locator('body')).toHaveAttribute('data-ready', 'true');
+      await expect(page.locator('#normalTextDisplay')).toContainText('Offline reader alpha');
+      await page.goto(`${base}?offline-handoff-home=${Date.now()}`);
+      await page.waitForFunction(() => Boolean(window.rsvpReader));
+      await page.evaluate(() => window.rsvpReader.ready);
+
+      await context.setOffline(true);
+      try {
+        await page.locator('#textInput').fill('Second offline book beta one two three.');
+        await page.locator('#startReadingBtn').click();
+        await page.waitForURL(/\/lite\.html\?book=/);
+        await expect(page.locator('body')).toHaveAttribute('data-ready', 'true');
+        await expect(page.locator('#normalTextDisplay')).toContainText('Second offline book beta');
+      } finally {
+        await context.setOffline(false);
+      }
+    });
+  }
 });

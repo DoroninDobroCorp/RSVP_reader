@@ -1,11 +1,12 @@
-const CACHE_NAME = 'hummingread-reader-v61';
-const ASSET_VERSION = 'v=61';
+const CACHE_NAME = 'hummingread-reader-v62';
+const ASSET_VERSION = 'v=62';
 const APP_SHELL = [
   './lite.html',
-  './lite.css?v=61',
-  './lite.js?v=61',
-  './lite-core.js?v=61',
-  './lite-base-url.js?v=61',
+  './lite.css?v=62',
+  './lite.js?v=62',
+  './lite-core.js?v=62',
+  './lite-base-url.js?v=62',
+  './lite-web-boot.js?v=62',
   './',
   './index.html',
   './privacy.html',
@@ -51,7 +52,8 @@ const APP_SHELL = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      // The host sends no cache rules, so a plain addAll could store last release's pages from the HTTP cache.
+      .then((cache) => cache.addAll(APP_SHELL.map((path) => new Request(path, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -167,13 +169,14 @@ async function matchAppShell(request) {
 // Fast fetch with timeout so slow/stalled networks (e.g. Lie-Fi on a bus)
 // fail over to the cached app shell within 1.5s instead of hanging indefinitely.
 async function fetchWithTimeout(request, timeoutMs = 1500) {
+  // 'no-cache' asks the host whether the page changed: a page kept by the HTTP cache may belong to the last release.
   if (typeof AbortController === 'undefined' || typeof setTimeout === 'undefined') {
-    return fetch(request);
+    return fetch(request, { cache: 'no-cache' });
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(request, { signal: controller.signal });
+    const response = await fetch(request, { signal: controller.signal, cache: 'no-cache' });
     clearTimeout(timer);
     return response;
   } catch (err) {
@@ -205,7 +208,9 @@ async function handleNavigation(request) {
     }
     if (response.ok && responseType.includes('text/html') && isAppShellNavigation(request.url)) {
       const cache = await caches.open(CACHE_NAME);
-      await cache.put(request, response.clone());
+      // lite.html?book=<id> is one page for every book: it is cached once, under the query-less address.
+      const cacheKey = /\/lite\.html$/u.test(url.pathname) ? new URL(url.pathname, url.origin).href : request;
+      await cache.put(cacheKey, response.clone());
     }
     return response;
   } catch (error) {
@@ -246,7 +251,8 @@ function isAppShellNavigation(url) {
 // Find asset in cache even if requested with a different subpath resolution
 async function matchAssetInCache(request) {
   const cache = await caches.open(CACHE_NAME);
-  let match = await cache.match(request, { ignoreSearch: true });
+  // The exact version first: an old tab may have left files of another version here.
+  let match = await cache.match(request) || await cache.match(request, { ignoreSearch: true });
   if (match) return match;
 
   const reqUrl = new URL(request.url);

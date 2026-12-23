@@ -24,6 +24,12 @@ HummingRead is available across four primary surfaces with consistent trilingual
 - **Native iOS App**: Local-only native app shell powered by Capacitor iOS with zero network telemetry or cloud reliance.
 - **Chrome Extension (Manifest V3)**: Extension popup and standalone reader for reading selection, extracted page text, or pasted text with localized manifests (`_locales/`).
 
+## Browser reader
+
+On the web, reading uses the same reader as the iPhone app (`lite.html`, the minimal design). The site (`/`, `/ru/`, `/es/`) keeps its home, composer and library. Opening a book for reading (Open reader, the continue card, a library row, a bookmark, a file or article import, the demo, the Chrome extension) saves its state and opens `lite.html?book=<id>&lang=<xx>`. The reader's back arrow returns to the site and keeps the place. Both pages use the same IndexedDB, and the reader opens offline once the site has been opened online.
+
+To use the classic full reader in the browser, open the site with `?reader=classic` or set localStorage `hummingread_reader` to `classic`. Native apps and `lite.html` opened directly are not affected. Browser-reader tests live in `tests/test-web-reader.spec.js`; the classic specs opt out through `storageState` in `playwright.config.js`.
+
 ## What works
 
 - **Android R1 Platform**: Capacitor 8.5 integration targeting SDK 36 (Java 21, Gradle, APK/AAB build targets). Features native system document picker import, back button & gesture navigation handling, native-safe backup export (Capacitor Share), offline sandboxed local storage, `allowBackup="false"` cloud backup exclusion, and cleartext traffic blocking with zero dangerous runtime permissions.

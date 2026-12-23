@@ -25,6 +25,7 @@ export async function buildIosReader(root) {
    doc.querySelectorAll('[data-lite="'+key+'"]').forEach(el=>{el.dataset.lite=nativeKey;el.textContent=text;});
   }
   doc.querySelectorAll('.full-version').forEach(el=>el.remove());
+  doc.querySelectorAll('script[src^="lite-web-boot.js"]').forEach(script=>script.remove());
   for(const script of doc.querySelectorAll('script[src]')){
    script.src=script.getAttribute('src').replace('lite-base-url.js','app-base-url.js').replace('lite-core.js','app.js');
   }

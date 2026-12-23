@@ -21,6 +21,7 @@ if (['en','ru','es'].includes(queryLanguage)) window.paceflowI18n.setLanguage(qu
 window.HummingReadLite = class HummingReadLite extends RSVPReader {
  constructor() {
   super();
+  this.defaultPageTitle = document.title;
   this.ready = this.ready.then(() => {
    this.renderLibrary();
    this.localizeLite();
@@ -31,6 +32,104 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
    document.body.dataset.ready = 'error';
    throw error;
   });
+  // After ready, not inside it: opening a book awaits ready.
+  this.ready.then(() => this.openHandoffBook()).catch((error) => {
+   console.error(error);
+   this.revealHandoffPage();
+   if (document.body.dataset.ready !== 'error') this.showToast(this.lt('failed'), 'error');
+  });
+ }
+ // Browser entry from the site: lite.html?book=<id>[&play=1] opens straight into the reading screen.
+ async openHandoffBook() {
+  const params = new URLSearchParams(location.search);
+  const bookId = params.get('book');
+  if (!bookId || this.isNativePlatform()) { this.revealHandoffPage(); return; }
+  this.webBookOpened = true;
+  let redirecting = false;
+  try {
+   const book = await this.getBook(bookId);
+   if (!book) { redirecting = true; this.returnToSiteHome('bookNotFound'); return; }
+   if (book.isUnsafeText || book.nativeOnlyText || !book.text) { this.showToast(this.t('importSafetyLimit'), 'error'); return; }
+   if (!this.currentBookId && this.textInput.value.trim() && !await this.allowDraftReplacement()) {
+    redirecting = true; this.returnToSiteHome(); return;
+   }
+   await this.adoptNewerResumeSnapshot();
+   const opened = await this.loadBook(bookId, { start: true });
+   if (opened === null) this.showToast(this.lt('failed'), 'error');
+   if (!opened) return;
+   this.focusReadingText();
+   if (params.get('play') === '1') { this.startRSVP(); this.play(); }
+  } finally {
+   this.stripPlayParam();
+   if (!redirecting) this.revealHandoffPage();
+  }
+ }
+ // The book page is hidden until the book is open (lite.css), so a visit never shows the home first.
+ revealHandoffPage() { document.documentElement.removeAttribute('data-lite-book'); }
+ stripPlayParam() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has('play')) return;
+  url.searchParams.delete('play');
+  history.replaceState(null, '', url);
+ }
+ readReaderHandoff() {
+  try { return JSON.parse(sessionStorage.getItem('hummingread_reader_handoff') || 'null'); } catch (error) { return null; }
+ }
+ siteHomeUrl() {
+  const base = (window.getAppBaseUrl ? window.getAppBaseUrl() : '').replace(/\/+$/, '');
+  const locale = this.i18n.language === 'en' ? '' : this.i18n.language + '/';
+  return `${base}/${locale}`;
+ }
+ // The site shows the reason (for a missing book) once, from sessionStorage.
+ returnToSiteHome(notice = '') {
+  if (notice) { try { sessionStorage.setItem('hummingread_site_notice', notice); } catch (error) { /* The site opens without the reason. */ } }
+  location.replace(this.siteHomeUrl());
+ }
+ // Back arrow for a book opened from the site: keep the place, then go back to the site home.
+ async leaveForSite() {
+  // A second tap while the first one is leaving must not go back twice; released if the page is still here.
+  if (this.leavingForSite) return;
+  this.leavingForSite = true;
+  setTimeout(() => { this.leavingForSite = false; }, 2000);
+  this.captureScrollPosition(); this.pause();
+  try {
+   if (this.words.length) await this.persistReadingPosition();
+   await this.saveDraft();
+  } catch (error) {
+   console.warn('Could not save the reading place before leaving:', error);
+  }
+  const handoff = this.readReaderHandoff();
+  // history.back() only when the page before this one is the site, for this book, in the same language.
+  if (handoff && handoff.from === 'site' && handoff.bookId === this.currentBookId && handoff.lang === this.i18n.language
+      && history.length > 1 && this.siteReferrerPage()) {
+   history.back(); return;
+  }
+  this.returnToSiteHome();
+ }
+ siteReferrerPage() {
+  try {
+   const referrer = new URL(document.referrer);
+   return referrer.origin === location.origin && !/\/lite\.html$/u.test(referrer.pathname);
+  } catch (error) {
+   return false;
+  }
+ }
+ // Focus the reader makes itself stays quiet (no ring); a Tab into the text shows the ring again.
+ focusReadingText() {
+  const text = this.normalTextDisplay;
+  if (!text.dataset.quietFocus) {
+   text.dataset.quietFocus = '';
+   text.addEventListener('blur', () => { delete text.dataset.quietFocus; }, { once: true });
+  }
+  text.focus({ preventScroll: true });
+  if (document.activeElement !== text) delete text.dataset.quietFocus;
+ }
+ // The tab names the open book on the web.
+ updateDocumentTitle() {
+  if (this.isNativePlatform()) return;
+  const name = this.currentBookName || this.bookNameInput.value.trim();
+  const reading = this.mode === 'normal' || this.mode === 'rsvp';
+  document.title = reading && name ? `${name} · HummingRead` : (this.defaultPageTitle || 'HummingRead Lite');
  }
  el(id) { return document.getElementById(id); }
  lt(key, values = {}) {
@@ -183,6 +282,20 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
    }
    if (event.code==='Space' && target?.closest('button')) return;
    if (this.mode==='rsvp') {super.handleKeyboard(event); return;}
+   if (this.mode==='normal' && !this.isNativePlatform() && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    const step={ArrowRight:1,PageDown:1,ArrowLeft:-1,PageUp:-1}[event.key];
+    if (step) { event.preventDefault(); this.turnPage(step); return; }
+    if (['ArrowUp','ArrowDown','Home','End'].includes(event.key)) {
+     // With the text focused the browser scrolls it. From a control the text scrolls and the focus stays where it is.
+     // The place is saved from the scroll that follows.
+     this.liteUserScrolling=true;
+     if (document.activeElement===this.normalTextDisplay) return;
+     event.preventDefault();
+     const view=this.normalTextDisplay, max=Math.max(0,view.scrollHeight-view.clientHeight), lines=2*this.textLineHeight();
+     const top={ArrowDown:view.scrollTop+lines,ArrowUp:view.scrollTop-lines,Home:0,End:max}[event.key];
+     view.scrollTo({top:Math.max(0,Math.min(max,top)),behavior:'auto'}); return;
+    }
+   }
    if (event.code==='Space' && this.mode==='normal') {
     event.preventDefault(); this.captureScrollPosition(); this.startRSVP();
    }
@@ -192,8 +305,15 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
    else if (this.dbConnectionLost && this.db && this.storageMode !== 'localstorage') this.reopenDatabase().catch(error => console.warn('Could not reopen IndexedDB:',error));
   });
   window.addEventListener('pagehide',() => this.handleAppPause());
+  window.addEventListener('pageshow',() => { this.leavingForSite = false; });
   window.addEventListener('resize',() => { if (this.mode === 'rsvp') this.displayCurrentWord(); });
   ['wheel','touchmove'].forEach(type => this.normalTextDisplay.addEventListener(type,() => { this.liteUserScrolling = true; },{passive:true}));
+  this.normalTextDisplay.addEventListener('pointerdown',event => {
+   // Dragging the text's own scrollbar moves the place too; a tap on the words does not (web only).
+   if (this.isNativePlatform()) return;
+   const box=this.normalTextDisplay.getBoundingClientRect();
+   if (event.clientX-box.left >= this.normalTextDisplay.clientLeft+this.normalTextDisplay.clientWidth) this.liteUserScrolling=true;
+  },{passive:true});
   this.normalTextDisplay.addEventListener('scroll',() => {
    if (!this.liteUserScrolling) return;
    clearTimeout(this.liteScrollTimer); this.liteScrollTimer = setTimeout(() => this.captureScrollPosition(),160);
@@ -554,12 +674,16 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   document.body.dataset.screen = section;
   if (section !== 'input') window.scrollTo(0,0);
   this.updateFocusEntry();
+  this.updateDocumentTitle();
  }
  async restoreLastSession() {
   await super.restoreLastSession();
   this.mode = 'input'; this.showSection('input');
+  // The restored place is the one the book holds now, so leaving this tab unmoved records nothing.
+  if (this.currentBookId && this.words.length) this.rememberReaderPosition(this.currentBookId,this.currentIndex,this.rsvpIndex);
  }
  async backToInput() {
+  if (this.webBookOpened) { await this.leaveForSite(); return; }
   this.captureScrollPosition(); this.pause();
   if (this.words.length) await this.persistReadingPosition();
   this.mode = 'input'; this.showSection('input');
@@ -576,7 +700,7 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   if (!id || !await this.allowDraftReplacement()) return;
   if (this.words.length) await this.persistReadingPosition();
   const book = await this.loadBook(id,{start:true});
-  if (book) this.normalTextDisplay.focus({preventScroll:true});
+  if (book) this.focusReadingText();
  }
  async addAndRead(name,parsed,type,options = {}) {
   if (this.words.length) await this.persistReadingPosition();

@@ -125,7 +125,7 @@ class RSVPReader {
             lengthScaling: true,
             chunkingEnabled: true,
             balancedPairsEnabled: false,
-            fontFamily: 'sans',
+            fontFamily: this.defaultReaderFontFamily(),
             speedRampUp: true,
             orpNotches: false,
             hardwareControls: false,
@@ -148,6 +148,7 @@ class RSVPReader {
         // first storage round-trip finishes. Give WebKit two rendering turns so
         // the usable shell is painted before recovery work begins.
         this.ready = this.afterFirstPaint().then(() => this.bootstrap()).then(() => {
+            this.migrateBrowserReaderFontDefault();
             this.setupHardwareControls();
             this.setupAndroidNavigation();
             this.revealWebOnlySurfaces();
@@ -535,7 +536,7 @@ class RSVPReader {
         window.addEventListener('offline', () => this.updateOnlineStatus());
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') {
-                if (this.isDeletingAllData) {
+                if (this.isDeletingAllData || this.readerHandoffStarted) {
                     this.releaseWakeLock();
                     return;
                 }
@@ -548,12 +549,17 @@ class RSVPReader {
             }
         });
         window.addEventListener('pagehide', () => {
-            if (this.isDeletingAllData) return;
+            // A page that handed off to the reader must not write its older position over the reader's.
+            if (this.isDeletingAllData || this.readerHandoffStarted) return;
             this.saveResumeSnapshot(this.dataGeneration, { forceNative: true });
             this.flushPendingSaves();
         });
         window.addEventListener('resize', () => {
             if (this.mode === 'rsvp') this.displayCurrentWord();
+        });
+        // Going back to the site from the reader (bfcache) must show the progress saved there.
+        window.addEventListener('pageshow', (event) => {
+            if (event.persisted && this.usesSeparateReader() && this.readerHandoffStarted) window.location.reload();
         });
     }
 
@@ -700,11 +706,27 @@ class RSVPReader {
         await this.ready;
         const payload = this.normalizeExtensionImportPayload(rawPayload);
         if (payload.type === 'url') {
+            // The extension is told the result after this returns, so the browser reader opens a moment later.
             const savedBook = await this.importArticleFromUrl({
                 sourceUrl: payload.url,
-                startFocus: true
+                startFocus: true,
+                navigateDelayMs: 350
             });
             return Boolean(savedBook);
+        }
+
+        if (this.usesSeparateReader()) {
+            // The unsaved composer draft stays; it is kept as a book before the reader opens.
+            const readerBook = await this.addParsedBookToLibrary(payload.title, {
+                text: payload.text,
+                chapters: this.detectChaptersFromText(payload.text)
+            }, 'extension', {
+                silent: true,
+                fileName: payload.sourceUrl,
+                select: false
+            });
+            if (!readerBook) throw new Error(this.t('extensionImportFailed'));
+            return Boolean(await this.openInReader(readerBook.id, { play: true, navigateDelayMs: 350 }));
         }
 
         if (this.textInput.value.trim() && this.textInput.value.trim() !== payload.text) {
@@ -2056,6 +2078,27 @@ class RSVPReader {
         this.draftSaveTimer = setTimeout(() => this.runAsync(() => this.saveDraft()), 250);
     }
 
+    // Where the reading place may be written. In browser reader mode the site never writes a saved book's place:
+    // the reader tab moves it. A reader page that has not moved since it opened its book leaves that place alone,
+    // so an older tab cannot overwrite a newer place saved by another tab.
+    mayRecordReadingPlace() {
+        if (this.usesSeparateReader() && this.currentBookId) return false;
+        const seen = this.readerPositionBaseline;
+        if (!seen) return true;
+        const rsvpIndex = Number.isInteger(this.rsvpIndex) ? this.rsvpIndex : null;
+        return !(seen.bookId === this.currentBookId && seen.currentIndex === this.currentIndex && seen.rsvpIndex === rsvpIndex);
+    }
+
+    // The web reader page (lite.html in a browser), not the native app and not the site.
+    isWebLiteReader() {
+        return !this.isNativePlatform() && document.body?.dataset.readerUi === 'lite';
+    }
+
+    // The place this page last recorded or opened with. Only the web reader page keeps one; native does not.
+    rememberReaderPosition(bookId, currentIndex, rsvpIndex) {
+        this.readerPositionBaseline = this.isWebLiteReader() ? { bookId, currentIndex, rsvpIndex } : null;
+    }
+
     async saveDraft(options = {}) {
         const generation = options.generation ?? this.dataGeneration;
         if (this.isDeletingAllData || generation !== this.dataGeneration) return;
@@ -2079,10 +2122,12 @@ class RSVPReader {
         } else {
             this.storeLegacyTextSnapshot(localDraft.text);
         }
-        try {
-            localStorage.setItem('rsvp_bookmark', String(this.currentIndex));
-        } catch (error) {
-            console.warn('Could not mirror the reading position:', error);
+        if (this.mayRecordReadingPlace()) {
+            try {
+                localStorage.setItem('rsvp_bookmark', String(this.currentIndex));
+            } catch (error) {
+                console.warn('Could not mirror the reading position:', error);
+            }
         }
         const { text: ignoredText, ...draftMetadata } = draft;
         this.storeLocalDraftMetadata({ ...draftMetadata, textSnapshotStored: localEnvelopeStored });
@@ -2117,7 +2162,9 @@ class RSVPReader {
     }
 
     saveResumeSnapshot(generation = this.dataGeneration, options = {}) {
-        if (this.isDeletingAllData || generation !== this.dataGeneration) return;
+        if (this.isDeletingAllData || generation !== this.dataGeneration || !this.mayRecordReadingPlace()) return;
+        // A snapshot written here moves the place: a later return to the place this page opened with is recorded too.
+        this.readerPositionBaseline = null;
         const snapshot = {
             currentBookId: this.currentBookId,
             currentIndex: this.currentIndex,
@@ -2347,6 +2394,7 @@ class RSVPReader {
     }
 
     async restoreLastSession() {
+        if (this.usesSeparateReader()) return this.restoreBrowserReaderSite();
         if (this.hasUnsavedTextInput || this.hasUnsafeDraft) return;
         const snapshot = this.loadResumeSnapshot();
         const shouldRestoreReader = snapshot?.mode === 'normal' || this.lastSavedMode === 'normal';
@@ -2368,10 +2416,13 @@ class RSVPReader {
         this.rsvpIndex = Number.isInteger(book?.rsvpIndex) ? book.rsvpIndex : null;
         this.assertTextTokenSafety(text, { requireReadable: true });
         this.words = this.parseText(text);
-        const resumeIndex = snapshot && snapshot.currentBookId === this.currentBookId
+        // On the web reader page another tab may have moved the book on: the newer of the snapshot and the book wins.
+        const webReader = this.isWebLiteReader();
+        const snapshotPlace = snapshot && snapshot.currentBookId === this.currentBookId
             && (!book || this.resumeMatchesBook(snapshot, book))
-            ? snapshot.currentIndex
-            : (book?.currentIndex ?? this.currentIndex);
+            && (!webReader || !book || this.resumeSnapshotIsCurrent(snapshot, book));
+        if (snapshotPlace && webReader && book) await this.adoptNewerResumeSnapshot();
+        const resumeIndex = snapshotPlace ? snapshot.currentIndex : (book?.currentIndex ?? this.currentIndex);
         this.currentIndex = this.nearestReadableIndex(this.clampIndex(Number(resumeIndex) || 0, this.words.length));
         this.mode = 'normal';
         this.renderNormalText();
@@ -2760,13 +2811,20 @@ class RSVPReader {
             const readableWords = this.countReadableWords(this.parseText(parsedBook.text));
             // Treat file import as adding a book: persist it immediately so a
             // cold launch can resume without a second, easily missed save tap.
+            // On the web the imported book opens in the reader at once. It is not selected into the
+            // composer, so an unsaved draft there is kept by the handoff instead of being replaced.
+            const separateReader = this.usesSeparateReader();
             const savedBook = await this.addParsedBookToLibrary(this.nameFromFile(file.name), parsedBook, extension, {
                 silent: true,
                 fileName,
-                select: true,
+                select: !separateReader,
                 selectRevision: composerRevision
             });
             if (!savedBook) return;
+            if (separateReader) {
+                await this.openInReader(savedBook.id);
+                return;
+            }
             this.showToast(this.t('fileProcessed', { format: extension.toUpperCase(), count: this.formatWordCount(readableWords) }));
         } catch (error) {
             throw new Error(this.t('fileLoadFailed', { file: fileName, message: error.message }));
@@ -2778,6 +2836,7 @@ class RSVPReader {
     async openBuiltInDemo() {
         await this.ready;
 
+        if (this.usesSeparateReader()) return this.openBuiltInDemoInReader();
         if (this.textInput.value.trim()) {
             const confirmed = await this.showActionDialog({
                 title: this.t('demoReplaceTitle'),
@@ -2943,7 +3002,7 @@ class RSVPReader {
         }
         this.articleUrlInput.value = sourceUrl;
 
-        if (this.textInput.value.trim() && options.confirmReplacement !== false) {
+        if (this.textInput.value.trim() && options.confirmReplacement !== false && !this.usesSeparateReader()) {
             const confirmed = await this.showActionDialog({
                 title: this.t('articleReplaceTitle'),
                 message: this.t('articleReplaceMessage'),
@@ -2988,11 +3047,28 @@ class RSVPReader {
             }, 'url', {
                 silent: true,
                 fileName: String(payload?.sourceUrl || sourceUrl),
-                select: true,
+                select: !this.usesSeparateReader(),
                 selectRevision: composerRevision
             });
             if (!savedBook) throw new Error(this.t('articleImportFailed'));
 
+            if (this.usesSeparateReader()) {
+                // The result is reported only once the reader really opens.
+                const opened = await this.openInReader(savedBook.id, {
+                    play: Boolean(options.startFocus),
+                    navigateDelayMs: options.navigateDelayMs || 0
+                });
+                if (!opened) {
+                    this.setArticleImportBusy(false);
+                    return null;
+                }
+                this.articleUrlInput.value = '';
+                this.setArticleImportBusy(false, this.t('articleImported', {
+                    title: savedBook.name,
+                    count: this.formatWordCount(this.countReadableWords(tokens))
+                }));
+                return savedBook;
+            }
             if (this.currentBookId === savedBook.id) {
                 await this.startNormalReading();
                 if (options.startFocus) this.startRSVP();
@@ -4154,6 +4230,10 @@ class RSVPReader {
             return;
         }
 
+        if (this.usesSeparateReader()) {
+            await this.openComposedTextInReader();
+            return;
+        }
         this.assertTextTokenSafety(text, { requireReadable: true });
         this.words = this.parseText(text);
         this.currentIndex = await this.resolveStartIndex();
@@ -5499,7 +5579,10 @@ class RSVPReader {
         if (this.fontSizeInput) this.fontSizeInput.value = this.settings.fontSize;
         if (this.orpAlignmentInput) this.orpAlignmentInput.checked = Boolean(this.settings.orpAlignment);
         if (this.lengthScalingInput) this.lengthScalingInput.checked = Boolean(this.settings.lengthScaling);
-        if (this.chunkingEnabledInput) this.chunkingEnabledInput.checked = Boolean(this.settings.chunkingEnabled);
+        if (this.chunkingEnabledInput) {
+            this.chunkingEnabledInput.checked = Boolean(this.usesSeparateReader()
+                ? this.settings.litePairsEnabled : this.settings.chunkingEnabled);
+        }
         if (this.balancedPairsEnabledInput) this.balancedPairsEnabledInput.checked = Boolean(this.settings.balancedPairsEnabled);
         if (this.speedRampUpInput) this.speedRampUpInput.checked = Boolean(this.settings.speedRampUp);
         if (this.orpNotchesInput) this.orpNotchesInput.checked = Boolean(this.settings.orpNotches);
@@ -5540,8 +5623,26 @@ class RSVPReader {
         if (this.fontSizeInput) this.settings.fontSize = this.numberInRange(this.fontSizeInput.value, 24, 120, 42);
         if (this.orpAlignmentInput) this.settings.orpAlignment = this.orpAlignmentInput.checked;
         if (this.lengthScalingInput) this.settings.lengthScaling = this.lengthScalingInput.checked;
-        if (this.chunkingEnabledInput) this.settings.chunkingEnabled = this.chunkingEnabledInput.checked;
-        if (this.balancedPairsEnabledInput) this.settings.balancedPairsEnabled = this.balancedPairsEnabledInput.checked;
+        if (this.usesSeparateReader()) {
+            // The browser reader (lite.html) reads the pair setting from litePairsEnabled, as on iPhone.
+            if (this.chunkingEnabledInput) {
+                this.settings.litePairsEnabled = this.chunkingEnabledInput.checked;
+                this.settings.chunkingEnabled = this.chunkingEnabledInput.checked;
+            }
+            if (this.balancedPairsEnabledInput) {
+                // Turning Flexible pairs on turns the pair setting on, once, as lite.js does; after that it can be changed.
+                const turnedOn = this.balancedPairsEnabledInput.checked && !this.settings.balancedPairsEnabled;
+                this.settings.balancedPairsEnabled = this.balancedPairsEnabledInput.checked;
+                if (turnedOn) {
+                    this.settings.litePairsEnabled = true;
+                    this.settings.chunkingEnabled = true;
+                    if (this.chunkingEnabledInput) this.chunkingEnabledInput.checked = true;
+                }
+            }
+        } else {
+            if (this.chunkingEnabledInput) this.settings.chunkingEnabled = this.chunkingEnabledInput.checked;
+            if (this.balancedPairsEnabledInput) this.settings.balancedPairsEnabled = this.balancedPairsEnabledInput.checked;
+        }
         if (this.speedRampUpInput) this.settings.speedRampUp = this.speedRampUpInput.checked;
         if (this.orpNotchesInput) this.settings.orpNotches = this.orpNotchesInput.checked;
         if (this.hardwareControlsInput && !this.hardwareControlsInput.disabled) {
@@ -5574,12 +5675,16 @@ class RSVPReader {
             lengthScaling: true,
             chunkingEnabled: true,
             balancedPairsEnabled: false,
-            fontFamily: 'sans',
+            fontFamily: this.defaultReaderFontFamily(),
             speedRampUp: true,
             orpNotches: false,
             hardwareControls: false,
             cloudSyncEnabled: false
         };
+        if (this.usesSeparateReader()) {
+            this.settings.litePairsEnabled = false;
+            this.settings.chunkingEnabled = false;
+        }
         this.loadSettingsToForm();
         this.saveSettings();
         this.updateSpeedControls();
@@ -5957,10 +6062,16 @@ class RSVPReader {
             updatedAt: now
         };
 
+        // The browser reader moves a book's place in its own tab; saving the same text from the site keeps it.
+        const keepPlace = Boolean(existing && this.usesSeparateReader() && existing.text === text);
         const savedBook = existing
             ? await this.mutateBook(existing.id, (latest) => ({
                 ...latest,
                 ...book,
+                ...(keepPlace ? {
+                    currentIndex: this.clampIndex(latest.currentIndex, tokens.length),
+                    rsvpIndex: latest.rsvpIndex ?? null
+                } : {}),
                 name: snapshot.name || latest.name,
                 bookmarks: latest.bookmarks,
                 chapters: this.normalizeChapters(snapshot.chapters.length > 0 ? snapshot.chapters : latest.chapters),
@@ -6134,6 +6245,7 @@ class RSVPReader {
     }
 
     async loadBook(bookId, options = {}) {
+        if (options.start && this.usesSeparateReader()) return this.openInReader(bookId);
         await this.ready;
         const composerRevision = this.composerRevision;
 
@@ -6162,10 +6274,13 @@ class RSVPReader {
         this.currentNotes = this.normalizeNotes(savedBook.notes);
         this.rsvpIndex = Number.isInteger(savedBook.rsvpIndex) ? savedBook.rsvpIndex : null;
         this.words = this.parseText(savedBook.text);
+        this.readerPositionBaseline = null;
         this.currentIndex = this.nearestReadableIndex(this.clampIndex(savedBook.currentIndex, this.words.length));
         this.setTextInputValue(savedBook.text);
         this.bookNameInput.value = savedBook.name;
         await this.saveDraft();
+        // The snapshot above holds the place this book opened at; the page counts it as saved from here.
+        this.rememberReaderPosition(savedBook.id, this.currentIndex, this.rsvpIndex);
 
         if (options.start) {
             this.mode = 'normal';
@@ -6245,14 +6360,18 @@ class RSVPReader {
         const currentIndex = this.currentIndex;
         this.noteRsvpStop();
         const rsvpIndex = Number.isInteger(this.rsvpIndex) ? this.rsvpIndex : null;
-        try {
-            localStorage.setItem('rsvp_bookmark', String(currentIndex));
-        } catch (error) {
-            console.warn('Could not mirror the reading position:', error);
+        const recordPlace = this.mayRecordReadingPlace();
+        if (recordPlace) {
+            try {
+                localStorage.setItem('rsvp_bookmark', String(currentIndex));
+            } catch (error) {
+                console.warn('Could not mirror the reading position:', error);
+            }
         }
         const now = new Date().toISOString();
 
-        if (bookId) {
+        let recorded = false;
+        if (bookId && recordPlace) {
             const savedBook = await this.mutateBook(bookId, (latest) => ({
                 ...latest,
                 currentIndex: this.clampIndex(currentIndex, latest.tokenCount ?? this.parseText(latest.text).length),
@@ -6260,6 +6379,7 @@ class RSVPReader {
                 lastRead: now,
                 updatedAt: now
             }), { generation, bookGeneration, skipNative: true, skipSync: true });
+            recorded = Boolean(savedBook);
             if (savedBook && !this.isDeletingAllData && generation === this.dataGeneration) {
                 this.updateBookInMemory(savedBook);
             }
@@ -6267,6 +6387,10 @@ class RSVPReader {
 
         if (!this.isDeletingAllData && generation === this.dataGeneration) {
             await this.saveDraft({ generation, skipSync: true });
+        }
+        // The place that was just recorded is the one this page now counts as saved, so turning back to it is recorded.
+        if (recorded && !this.isDeletingAllData && generation === this.dataGeneration) {
+            this.rememberReaderPosition(bookId, currentIndex, rsvpIndex);
         }
     }
 
@@ -6662,6 +6786,12 @@ class RSVPReader {
 
         const bookmark = book.bookmarks.find((item) => item.id === bookmarkId);
         if (!bookmark) return;
+
+        if (this.usesSeparateReader()) {
+            this.closeBookmarks();
+            await this.openInReader(bookId, { startIndex: bookmark.index });
+            return;
+        }
 
         const loadedBook = await this.loadBook(bookId, { start: true });
         if (!loadedBook) return;
@@ -7258,6 +7388,279 @@ class RSVPReader {
         } catch (error) {
             return 'web';
         }
+    }
+
+    // Browser reader handoff. On the web the reading screens are the iPhone reader in lite.html; this page
+    // keeps its home, composer and library. Opening a book for reading saves state, then navigates to
+    // lite.html?book=<id>&lang=<xx>, whose back arrow returns to the site.
+    isClassicReaderRequested() {
+        try {
+            if (new URL(window.location.href).searchParams.get('reader') === 'classic') return true;
+        } catch (error) {
+            // Fall back to the stored preference below.
+        }
+        try {
+            return window.localStorage.getItem('hummingread_reader') === 'classic';
+        } catch (error) {
+            return false;
+        }
+    }
+
+    usesSeparateReader() {
+        if (this.isNativePlatform()) return false;
+        if (document.body?.dataset.readerUi === 'lite') return false;
+        if (document.documentElement.dataset.platform === 'native') return false;
+        return !this.isClassicReaderRequested();
+    }
+
+    // Browser reading starts from the iPhone default, the serif book face. Native keeps 'sans'.
+    defaultReaderFontFamily() {
+        if (this.isNativePlatform() || document.documentElement.dataset.platform === 'native') return 'sans';
+        return document.body?.dataset.readerUi === 'lite' || this.usesSeparateReader() ? 'serif' : 'sans';
+    }
+
+    // Browsers that still hold the old 'sans' default move to the iPhone default once. The marker keeps
+    // every later choice, including 'sans', exactly as it was made.
+    migrateBrowserReaderFontDefault() {
+        if (this.isNativePlatform() || document.documentElement.dataset.platform === 'native') return;
+        if (document.body?.dataset.readerUi !== 'lite' && !this.usesSeparateReader()) return;
+        const marker = 'hummingread_serif_default_v1';
+        try {
+            if (window.localStorage.getItem(marker) === '1') return;
+        } catch (error) {
+            return;
+        }
+        if (this.settings.fontFamily === 'sans') {
+            this.settings.fontFamily = 'serif';
+            this.saveSettings();
+            this.applyReadingFont();
+        }
+        try {
+            window.localStorage.setItem(marker, '1');
+        } catch (error) {
+            // Without the marker the move is simply retried on the next load.
+        }
+    }
+
+    readerUrlFor(bookId, options = {}) {
+        const params = new URLSearchParams({ book: bookId, lang: this.i18n.language });
+        if (options.play) params.set('play', '1');
+        const page = typeof window.resolveAppPath === 'function' ? window.resolveAppPath('lite.html') : 'lite.html';
+        return `${page}?${params.toString()}`;
+    }
+
+    rememberReaderHandoff(bookId) {
+        try {
+            window.sessionStorage.setItem('hummingread_reader_handoff', JSON.stringify({
+                from: 'site',
+                lang: this.i18n.language,
+                bookId
+            }));
+        } catch (error) {
+            // Without sessionStorage the reader's back arrow uses a plain link back to the site.
+        }
+    }
+
+    // One handoff at a time: a second click while one is saving must not create a second book.
+    runReaderHandoff(task) {
+        if (this.readerHandoffBusy) return Promise.resolve(false);
+        this.readerHandoffBusy = true;
+        let navigating = false;
+        return Promise.resolve()
+            .then(task)
+            .then((handedOff) => {
+                navigating = Boolean(handedOff);
+                return navigating;
+            })
+            .finally(() => {
+                if (!navigating) this.readerHandoffBusy = false;
+            });
+    }
+
+    openInReader(bookId, options = {}) {
+        return this.runReaderHandoff(() => this.prepareReaderHandoff(bookId, options));
+    }
+
+    openComposedTextInReader() {
+        return this.runReaderHandoff(async () => {
+            const text = this.textInput.value.trim();
+            if (!text) return false;
+            this.assertTextTokenSafety(text, { requireReadable: true });
+            let book = null;
+            if (this.currentBookId && !this.hasUnsavedTextInput) book = await this.getBook(this.currentBookId);
+            if (!book) book = await this.saveCurrentTextAsBook({ silent: true });
+            if (!book) {
+                this.showToast(this.t('actionFailed'), 'error');
+                return false;
+            }
+            return this.prepareReaderHandoff(book.id);
+        });
+    }
+
+    openBuiltInDemoInReader() {
+        return this.runReaderHandoff(async () => {
+            const demoFile = this.i18n.language === 'ru' ? 'sample_text_ru.txt' : (this.i18n.language === 'es' ? 'sample_text_es.txt' : 'sample_text.txt');
+            const demoUrl = typeof window !== 'undefined' && window.resolveAppPath ? window.resolveAppPath(demoFile) : demoFile;
+            let text = '';
+            try {
+                const response = await fetch(demoUrl);
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                text = (await response.text()).trim();
+                this.assertTextTokenSafety(text, { requireReadable: true });
+            } catch (error) {
+                console.error(error);
+                this.showToast(this.t('demoLoadFailed'), 'error');
+                return false;
+            }
+            let book = this.library.find((item) => item.sourceType === 'demo' && item.text === text);
+            if (!book) {
+                book = await this.addParsedBookToLibrary(this.t('demoBookTitle'), { text, chapters: [] }, 'demo', { silent: true });
+                if (!book) return false;
+            }
+            // The demo always plays from the beginning and has no earlier stop point.
+            return this.prepareReaderHandoff(book.id, { play: true, startIndex: 0, clearStop: true });
+        });
+    }
+
+    async prepareReaderHandoff(bookId, options = {}) {
+        await this.ready;
+        const book = await this.getBook(bookId);
+        if (!book) {
+            this.showToast(this.t('bookNotFound'), 'error');
+            return false;
+        }
+        if (book.isUnsafeText || book.nativeOnlyText || !book.text) {
+            this.showToast(this.t('importSafetyLimit'), 'error');
+            return false;
+        }
+        if (!await this.keepComposerBeforeReader()) return false;
+        await this.adoptNewerResumeSnapshot();
+        if (Number.isInteger(options.startIndex)) {
+            const tokenCount = Number(book.tokenCount) || this.parseText(book.text).length;
+            const startIndex = this.clampIndex(options.startIndex, tokenCount);
+            const moved = await this.mutateBook(book.id, (latest) => ({
+                ...latest,
+                currentIndex: startIndex,
+                ...(options.clearStop ? { rsvpIndex: null } : {}),
+                updatedAt: new Date().toISOString()
+            }));
+            if (!moved) {
+                this.showToast(this.t('actionFailed'), 'error');
+                return false;
+            }
+        }
+        // The reader opens the book itself. Loading it here would fill the home composer and show the home for a moment.
+        this.rememberReaderHandoff(book.id);
+        this.navigateToReader(this.readerUrlFor(book.id, { play: Boolean(options.play) }), options.navigateDelayMs || 0);
+        return true;
+    }
+
+    // An unsaved draft in the composer is saved as a book before another book opens. If that is not
+    // possible (unsafe or too large), the user decides whether the draft is replaced. Cancel stays here.
+    async keepComposerBeforeReader() {
+        if (!this.textInput.value.trim() || (this.currentBookId && !this.hasUnsavedTextInput)) return true;
+        let saved = null;
+        try {
+            saved = await this.saveCurrentTextAsBook({ silent: true });
+        } catch (error) {
+            console.warn('Could not save the unsaved text before opening the reader:', error);
+        }
+        if (saved) return true;
+        const discard = Boolean(await this.showActionDialog({
+            title: this.t('openBookReplaceTitle'),
+            message: this.t('openBookReplaceMessage')
+        }));
+        if (!discard) return false;
+        // The discarded draft is saved as empty, so the reader does not ask about it again.
+        this.composerRevision += 1;
+        this.setTextInputValue('');
+        this.bookNameInput.value = '';
+        this.currentBookId = null;
+        this.currentBookName = '';
+        this.currentTextSignature = '';
+        this.currentChapters = [];
+        this.currentNotes = [];
+        this.pendingChapters = [];
+        this.words = [];
+        this.currentIndex = 0;
+        this.rsvpIndex = null;
+        this.hasUnsavedTextInput = false;
+        this.hasUnsafeDraft = false;
+        await this.saveDraft();
+        return true;
+    }
+
+    navigateToReader(url, delayMs = 0) {
+        // This page is leaving: its own pagehide and visibility saves must not overwrite the reader's place.
+        this.readerHandoffStarted = true;
+        const go = () => window.location.assign(url);
+        if (delayMs > 0) window.setTimeout(go, delayMs);
+        else go();
+        // Still here a few seconds later means the navigation did not happen: the site's buttons work again.
+        window.setTimeout(() => {
+            if (!this.readerHandoffStarted) return;
+            this.readerHandoffStarted = false;
+            this.readerHandoffBusy = false;
+        }, delayMs + 4000);
+    }
+
+    // The reader saves its place synchronously in localStorage when it is left, but the matching IndexedDB
+    // write can be lost. A snapshot newer than the book is written back to the book before anything uses it.
+    // A snapshot is the place of the book when it is a reading place at least as new as the book's own record.
+    resumeSnapshotIsCurrent(snapshot, book) {
+        return snapshot.mode === 'normal' && this.isNewerOrEqual(snapshot.updatedAt, book.updatedAt);
+    }
+
+    async adoptNewerResumeSnapshot() {
+        if (this.isDeletingAllData) return false;
+        const snapshot = this.loadResumeSnapshot();
+        // Only a reader screen writes 'normal' (the site writes 'input'); v61 classic readers also wrote 'normal'.
+        if (!snapshot?.currentBookId || snapshot.mode !== 'normal' || !Number.isInteger(snapshot.currentIndex)) return false;
+        const book = await this.getBook(snapshot.currentBookId);
+        if (!book || !book.text || !this.resumeMatchesBook(snapshot, book)) return false;
+        if (!this.isNewerOrEqual(snapshot.updatedAt, book.updatedAt)) return false;
+        const tokenCount = Number(book.tokenCount) || this.parseText(book.text).length;
+        const index = this.clampIndex(snapshot.currentIndex, tokenCount);
+        if (index === book.currentIndex) return false;
+        await this.mutateBook(book.id, (latest) => ({
+            ...latest,
+            currentIndex: index,
+            updatedAt: new Date().toISOString()
+        }));
+        return true;
+    }
+
+    // Site boot in browser reader mode: the home stays as it is. A saved book is not mirrored into the
+    // composer (its whole text would fill the home page); a real unsaved draft stays exactly as it is.
+    // A reader that could not open its book sends the user back with the reason, which is shown once.
+    takeSiteNotice() {
+        try {
+            const key = window.sessionStorage.getItem('hummingread_site_notice');
+            window.sessionStorage.removeItem('hummingread_site_notice');
+            return key === 'bookNotFound' ? key : '';
+        } catch (error) {
+            return '';
+        }
+    }
+
+    async restoreBrowserReaderSite() {
+        const notice = this.takeSiteNotice();
+        if (notice) this.showToast(this.t(notice), 'error');
+        if (await this.adoptNewerResumeSnapshot()) await this.loadLibrary();
+        if (this.hasUnsavedTextInput || this.hasUnsafeDraft || !this.currentBookId) return;
+        this.composerRevision += 1;
+        this.setTextInputValue('');
+        this.bookNameInput.value = '';
+        this.currentBookId = null;
+        this.currentBookName = '';
+        this.currentTextSignature = '';
+        this.currentChapters = [];
+        this.currentNotes = [];
+        this.pendingChapters = [];
+        this.rsvpIndex = null;
+        this.words = [];
+        this.currentIndex = 0;
+        this.hasUnsavedTextInput = false;
     }
 
     isNativePlatform() {

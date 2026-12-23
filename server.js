@@ -35,6 +35,7 @@ const PUBLIC_FILES = new Set([
   'lite.js',
   'lite-core.js',
   'lite-base-url.js',
+  'lite-web-boot.js',
   'index.html',
   'about/index.html',
   'about/ru/index.html',
