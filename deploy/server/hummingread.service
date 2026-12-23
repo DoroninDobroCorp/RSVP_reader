@@ -1,0 +1,40 @@
+[Unit]
+Description=HummingRead: article import for the reader site
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/srv/hummingread/current
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=8081
+ExecStart=/usr/local/bin/node /srv/hummingread/current/server.js
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+
+# The service downloads pages by address, so it must not reach private networks or this server's own public address.
+IPAddressDeny=10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 fc00::/7 fe80::/10 31.220.90.37 2a02:c207:2371:5955::/64
+MemoryMax=512M
+CPUQuota=100%
+TasksMax=64
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
