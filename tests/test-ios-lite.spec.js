@@ -131,3 +131,16 @@ test('native note metadata is restored with the book after IndexedDB loss',async
  await expect(page.locator('.inline-note')).toHaveCount(1);await page.locator('.inline-note').click();
  await expect(page.locator('#liteNoteText')).toHaveText('Saved note text');
 });
+
+test('coming back to a book in the app draws no focus ring around the text',async({page})=>{
+ await page.goto(origin+'/index.html?lang=ru');await ready(page);
+ await page.locator('#tryDemoBtn').click();
+ const text=page.locator('#normalTextDisplay');
+ await expect(text).toBeVisible();
+ await page.locator('#backToInputBtn').click();
+ // From the keyboard, so that the browser would show :focus-visible on the focus that follows.
+ await page.locator('#continueReadingCard').focus();await page.keyboard.press('Enter');
+ await expect(text).toBeFocused();
+ expect(await text.evaluate(el=>el.matches(':focus-visible'))).toBe(true);
+ expect(await text.evaluate(el=>getComputedStyle(el).outlineStyle)).toBe('none');
+});
