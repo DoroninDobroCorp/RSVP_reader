@@ -6408,7 +6408,10 @@ class RSVPReader {
         }
     }
 
-    async addBookmarkAtCurrentPosition() {
+    // options.index: the word to bookmark, taken by the caller at the moment of the tap (the lite reader
+    // passes it while speed reading may move on). options.silent: no name dialog and no toast; the caller
+    // shows its own feedback. The list is rebuilt only when it is open.
+    async addBookmarkAtCurrentPosition(options = {}) {
         await this.ready;
         this.triggerHaptic('light');
 
@@ -6416,48 +6419,63 @@ class RSVPReader {
             const text = this.textInput.value.trim();
             if (!text) {
                 this.showToast(this.t('noTextForBookmark'), 'error');
-                return;
+                return null;
             }
             this.words = this.parseText(text);
         }
 
         const book = await this.ensureCurrentBook();
-        if (!book) return;
+        if (!book) return null;
         const bookGeneration = this.getBookWriteGeneration(book.id);
+        const place = Number.isInteger(options.index) ? options.index : this.currentIndex;
 
-        const excerpt = this.makeExcerpt(this.currentIndex);
-        const currentWordNumber = this.wordOrdinalAtIndex(this.currentIndex);
-        const defaultName = `${Math.round((currentWordNumber / Math.max(this.countReadableWords(), 1)) * 100)}% — ${excerpt.slice(0, 32)}`;
-        const requestedName = await this.showActionDialog({
-            title: this.t('bookmarkDialogTitle'),
-            inputLabel: this.t('bookmarkName'),
-            value: defaultName,
-            confirmLabel: this.t('save')
-        });
-        if (requestedName === null) return;
-        const name = String(requestedName).trim() || defaultName;
+        const { excerpt, name: defaultName } = this.bookmarkDefaults(place);
+        let name = defaultName;
+        if (!options.silent) {
+            const requestedName = await this.showActionDialog({
+                title: this.t('bookmarkDialogTitle'),
+                inputLabel: this.t('bookmarkName'),
+                value: defaultName,
+                confirmLabel: this.t('save')
+            });
+            if (requestedName === null) return null;
+            name = String(requestedName).trim() || defaultName;
+        }
 
         const bookmark = {
             id: this.createId(),
             name,
-            index: this.clampIndex(this.currentIndex, book.tokenCount || this.words.length),
+            index: this.clampIndex(place, book.tokenCount || this.words.length),
             excerpt,
             createdAt: new Date().toISOString()
         };
 
         const savedBook = await this.mutateBook(book.id, (latest) => ({
             ...latest,
-            currentIndex: this.currentIndex,
+            currentIndex: place,
             bookmarks: [...latest.bookmarks, bookmark],
             lastRead: new Date().toISOString(),
             updatedAt: new Date().toISOString()
         }), { bookGeneration });
-        if (!savedBook) return;
+        if (!savedBook) return null;
         await this.loadLibrary();
         this.bookmarksModalBookId = savedBook.id;
-        this.renderBookmarks(savedBook);
+        if (!options.silent || this.isBookmarksListOpen()) this.renderBookmarks(savedBook);
         this.updateCurrentBookInfo();
-        this.showToast(this.t('bookmarkAdded'));
+        if (!options.silent) this.showToast(this.t('bookmarkAdded'));
+        return savedBook;
+    }
+
+    // The name a bookmark gets when nobody types one: "NN% — first words". Also used to tell an auto name apart.
+    bookmarkDefaults(index) {
+        const excerpt = this.makeExcerpt(index);
+        const wordNumber = this.wordOrdinalAtIndex(index);
+        const percent = Math.round((wordNumber / Math.max(this.countReadableWords(), 1)) * 100);
+        return { excerpt, name: `${percent}% — ${excerpt.slice(0, 32)}` };
+    }
+
+    isBookmarksListOpen() {
+        return Boolean(this.bookmarksModal?.classList.contains('active'));
     }
 
     async ensureCurrentBook() {
@@ -6735,40 +6753,60 @@ class RSVPReader {
             return;
         }
 
+        // The book is parsed once for the whole list: every row reads the same word numbers.
+        const ordinalAt = this.bookmarkOrdinalLookup(this.parseText(book.text));
         const sorted = [...book.bookmarks].sort((a, b) => a.index - b.index);
         sorted.forEach((bookmark) => {
-            const item = document.createElement('li');
-            item.className = 'bookmark-item';
-
-            const info = document.createElement('div');
-            info.className = 'bookmark-info';
-
-            const title = document.createElement('div');
-            title.className = 'bookmark-title';
-            title.textContent = bookmark.name;
-
-            const meta = document.createElement('div');
-            meta.className = 'bookmark-meta';
-            const tokens = this.parseText(book.text);
-            const wordNumber = this.wordOrdinalAtIndex(bookmark.index, tokens);
-            const progress = book.wordCount > 0 ? Math.round((wordNumber / book.wordCount) * 100) : 0;
-            meta.textContent = this.t('bookmarkMeta', { progress, word: this.i18n.formatNumber(Math.max(1, wordNumber)), date: this.formatDate(bookmark.createdAt) });
-
-            const excerpt = document.createElement('div');
-            excerpt.className = 'bookmark-excerpt';
-            excerpt.textContent = bookmark.excerpt;
-
-            info.append(title, meta, excerpt);
-
-            const actions = document.createElement('div');
-            actions.className = 'bookmark-actions';
-            const goBtn = this.createBookmarkButton(this.t('goTo'), () => this.runAsync(() => this.goToBookmark(book.id, bookmark.id)));
-            const deleteBtn = this.createBookmarkButton(this.t('delete'), () => this.runAsync(() => this.deleteBookmark(book.id, bookmark.id)));
-            actions.append(goBtn, deleteBtn);
-
-            item.append(info, actions);
-            this.bookmarksList.appendChild(item);
+            this.bookmarksList.appendChild(this.buildBookmarkItem(book, bookmark, ordinalAt));
         });
+    }
+
+    // Running count of readable words, built in one pass; each bookmark is then a lookup, not a scan.
+    bookmarkOrdinalLookup(tokens) {
+        const running = new Uint32Array(tokens.length);
+        let count = 0;
+        tokens.forEach((token, index) => {
+            if (this.isReadableToken(token)) count++;
+            running[index] = count;
+        });
+        return (index) => (tokens.length ? running[Math.min(Math.max(index, 0), tokens.length - 1)] : 0);
+    }
+
+    bookmarkMetaText(book, bookmark, ordinalAt) {
+        const wordNumber = ordinalAt(bookmark.index);
+        const progress = book.wordCount > 0 ? Math.round((wordNumber / book.wordCount) * 100) : 0;
+        return this.t('bookmarkMeta', { progress, word: this.i18n.formatNumber(Math.max(1, wordNumber)), date: this.formatDate(bookmark.createdAt) });
+    }
+
+    buildBookmarkItem(book, bookmark, ordinalAt) {
+        const item = document.createElement('li');
+        item.className = 'bookmark-item';
+
+        const info = document.createElement('div');
+        info.className = 'bookmark-info';
+
+        const title = document.createElement('div');
+        title.className = 'bookmark-title';
+        title.textContent = bookmark.name;
+
+        const meta = document.createElement('div');
+        meta.className = 'bookmark-meta';
+        meta.textContent = this.bookmarkMetaText(book, bookmark, ordinalAt);
+
+        const excerpt = document.createElement('div');
+        excerpt.className = 'bookmark-excerpt';
+        excerpt.textContent = bookmark.excerpt;
+
+        info.append(title, meta, excerpt);
+
+        const actions = document.createElement('div');
+        actions.className = 'bookmark-actions';
+        const goBtn = this.createBookmarkButton(this.t('goTo'), () => this.runAsync(() => this.goToBookmark(book.id, bookmark.id)));
+        const deleteBtn = this.createBookmarkButton(this.t('delete'), () => this.runAsync(() => this.deleteBookmark(book.id, bookmark.id)));
+        actions.append(goBtn, deleteBtn);
+
+        item.append(info, actions);
+        return item;
     }
 
     createBookmarkButton(text, handler) {
@@ -6799,20 +6837,22 @@ class RSVPReader {
         this.closeBookmarks();
     }
 
-    async deleteBookmark(bookId, bookmarkId) {
+    // options.silent: the caller is not showing the list; it is rebuilt only when the list is open.
+    async deleteBookmark(bookId, bookmarkId, options = {}) {
         const bookGeneration = this.getBookWriteGeneration(bookId);
         const book = await this.getBook(bookId);
-        if (!book) return;
+        if (!book) return null;
 
         const savedBook = await this.mutateBook(bookId, (latest) => ({
             ...latest,
             bookmarks: latest.bookmarks.filter((bookmark) => bookmark.id !== bookmarkId),
             updatedAt: new Date().toISOString()
         }), { bookGeneration });
-        if (!savedBook) return;
+        if (!savedBook) return null;
         await this.loadLibrary();
-        this.renderBookmarks(savedBook);
+        if (!options.silent || this.isBookmarksListOpen()) this.renderBookmarks(savedBook);
         this.updateCurrentBookInfo();
+        return savedBook;
     }
 
     async exportLibrary() {

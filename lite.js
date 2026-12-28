@@ -15,6 +15,9 @@ Object.assign(copy.es,{draftHint:'¿Guardar el borrador anterior en tu bibliotec
 Object.assign(copy.en,{focusHere:'From here',focusResume:'Resume',focusHereAria:'Start speed reading from here',focusResumeAria:'Return to speed reading at {percent}%',tocHere:'You are here',tocStop:'Speed reading stopped',notesAdded:'Footnotes added. Your place is kept.'});
 Object.assign(copy.ru,{focusHere:'Отсюда',focusResume:'Вернуться',focusHereAria:'Начать быстрое чтение отсюда',focusResumeAria:'Вернуться к быстрому чтению на {percent}%',tocHere:'Вы здесь',tocStop:'Остановка быстрого чтения',notesAdded:'Сноски добавлены. Место чтения сохранено.'});
 Object.assign(copy.es,{focusHere:'Desde aquí',focusResume:'Volver',focusHereAria:'Empezar la lectura rápida desde aquí',focusResumeAria:'Volver a la lectura rápida en el {percent}%',tocHere:'Estás aquí',tocStop:'Parada de lectura rápida',notesAdded:'Notas añadidas. Tu lugar se conserva.'});
+Object.assign(copy.en,{bookmarkAdd:'Add bookmark',bookmarkRemove:'Remove bookmark',bookmarkOnPage:'Bookmarks on this page'});
+Object.assign(copy.ru,{bookmarkAdd:'Добавить закладку',bookmarkRemove:'Убрать закладку',bookmarkOnPage:'Закладки на этой странице'});
+Object.assign(copy.es,{bookmarkAdd:'Añadir marcador',bookmarkRemove:'Quitar marcador',bookmarkOnPage:'Marcadores de esta página'});
 const queryLanguage = new URL(location.href).searchParams.get('lang');
 if (['en','ru','es'].includes(queryLanguage)) window.paceflowI18n.setLanguage(queryLanguage);
 
@@ -231,11 +234,13 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   on('settingsImportBtn','click',() => this.openFilePicker(this.libraryImportInput));
   on('libraryImportInput','change',event => keepFiles(event,proxy => this.importLibrary(proxy)));
   on('liteFocusContents','click',event => this.openToc(event.currentTarget));
+  on('liteBookmarkBtn','click',event => this.toggleLiteBookmark(event.currentTarget));
+  on('liteFocusBookmark','click',event => this.toggleLiteBookmark(event.currentTarget));
   on('liteOpenBookmarks','click',event => {
    this.closeToc(); this.runAsync(() => this.openBookmarksForCurrentBook(event.currentTarget));
   });
   on('closeBookmarksBtn','click',() => this.closeBookmarks());
-  on('saveBookmarkBtn','click',() => this.runAsync(() => this.addBookmarkAtCurrentPosition()));
+  on('saveBookmarkBtn','click',() => { this.captureScrollPosition(); this.runAsync(() => this.addBookmarkAtCurrentPosition()); });
   on('liteOpenSearch','click',event => {
    this.closeToc(); if(this.mode==='rsvp') this.stopRSVP();
    this.openModal(this.el('liteSearchModal'),this.searchInput,event.currentTarget);
@@ -306,7 +311,7 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   });
   window.addEventListener('pagehide',() => this.handleAppPause());
   window.addEventListener('pageshow',() => { this.leavingForSite = false; });
-  window.addEventListener('resize',() => { if (this.mode === 'rsvp') this.displayCurrentWord(); });
+  window.addEventListener('resize',() => { if (this.mode === 'rsvp') this.displayCurrentWord(); this.scheduleLiteBookmarkState(); });
   ['wheel','touchmove'].forEach(type => this.normalTextDisplay.addEventListener(type,() => { this.liteUserScrolling = true; },{passive:true}));
   this.normalTextDisplay.addEventListener('pointerdown',event => {
    // Dragging the text's own scrollbar moves the place too; a tap on the words does not (web only).
@@ -318,6 +323,7 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
    if (!this.liteUserScrolling) return;
    clearTimeout(this.liteScrollTimer); this.liteScrollTimer = setTimeout(() => this.captureScrollPosition(),160);
   },{passive:true});
+  this.normalTextDisplay.addEventListener('scroll',() => this.scheduleLiteBookmarkState(),{passive:true});
   window.addEventListener('online',() => this.updateOnlineStatus());
   window.addEventListener('offline',() => this.updateOnlineStatus());
  }
@@ -354,6 +360,9 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   document.querySelectorAll('[data-lite]').forEach(el => el.textContent = this.lt(el.dataset.lite));
   document.querySelectorAll('[data-lite-aria]').forEach(el => el.setAttribute('aria-label',this.lt(el.dataset.liteAria)));
   this.i18n.apply();
+  // i18n.apply() has just rewritten the data-i18n text: the Contents count and the ribbons are set after it.
+  this.renderLiteBookmarkCount();
+  this.scheduleLiteBookmarkState();
   const base = window.getAppBaseUrl();
   const locale = this.i18n.language === 'en' ? '' : this.i18n.language + '/';
   document.querySelectorAll('.full-version').forEach(el => el.href = this.isNativePlatform() ? base + '/full.html' : base + '/' + locale);
@@ -381,6 +390,7 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   if (this.fontSizeInput) this.fontSizeInput.value = textSize;
   document.documentElement.style.setProperty('--text-size',textSize + 'px');
   this.applyReadingFont(); this.updateSpeedControls();
+  this.scheduleLiteBookmarkState();
  }
  resetSettings() {
   super.resetSettings();
@@ -425,6 +435,7 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   this.renderInlineNoteButtons({modal:this.el('liteNoteModal'),text:this.el('liteNoteText'),
    close:this.el('liteNoteClose'),label:this.lt('note'),className:'inline-note'});
   this.updateFocusEntry();
+  this.scheduleLiteBookmarkState();
  }
  // Two quiet ways into speed reading: back to where it stopped, or from the text position.
  // The pair only appears when those two places are different.
@@ -555,6 +566,7 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
  }
  updateProgress() {
   this.updateFocusEntry();
+  this.scheduleLiteBookmarkState();
   const total = this.countReadableWords();
   const current = total ? this.wordOrdinalAtIndex(this.currentIndex) : 0;
   const progress = total > 1 ? Math.round(100 * Math.max(0,current - 1) / (total - 1)) : 0;
@@ -633,7 +645,11 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   if (this.el('litePrivacy')) this.el('litePrivacy').textContent = this.lt(navigator.onLine ? (this.isNativePlatform() ? 'nativePrivacy' : 'privacy') : 'offline');
   this.updateContinueCard();
  }
- async loadLibrary() { await super.loadLibrary(); this.renderLibrary(); }
+ async loadLibrary() {
+  await super.loadLibrary(); this.renderLibrary();
+  // Adds and deletes reload the library: the Contents count and the ribbons follow it.
+  this.renderLiteBookmarkCount(); this.scheduleLiteBookmarkState();
+ }
  renderLibrary() {
   if (!this.booksList) return;
   this.booksList.replaceChildren();
@@ -667,6 +683,240 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   this.textInputSection.classList.toggle('has-books',books.length > 0);
   this.textInputSection.querySelector('h1').textContent = this.lt(books.length ? 'homeTitleReturning' : 'homeTitle');
  }
+ // Bookmarks. One ribbon in each reading header: outline when the page on screen holds none, filled when it holds
+ // one (speed reading: one within ten words of the current word). A tap adds one at the place on screen with an
+ // auto name, removes a lone auto-named one, and opens the list when there is more than that to choose from.
+ // Everything here reads the bookmarks already in memory; only a tap that adds or removes touches storage.
+ openToc(trigger = null) {
+  this.renderLiteBookmarkCount();
+  super.openToc(trigger);
+ }
+ liteCurrentBookmarks() {
+  const book = this.currentBookId ? (this.library || []).find(item => item.id === String(this.currentBookId)) : null;
+  return Array.isArray(book?.bookmarks) ? book.bookmarks : [];
+ }
+ // Bookmarks on the page on screen (normal mode) or near `center` (speed reading). `center` is the word being bookmarked.
+ liteBookmarksOnPage(center = this.currentIndex) {
+  const bookmarks = this.liteCurrentBookmarks();
+  if (!bookmarks.length || !this.words?.length) return [];
+  let range = null;
+  if (this.mode === 'rsvp') range = {from:center-10,to:center+10};
+  else if (this.mode === 'normal') range = this.liteVisibleWordRange(center);
+  if (!range) return [];
+  return bookmarks.filter(bookmark => bookmark.index >= range.from && bookmark.index <= range.to);
+ }
+ // First to last word with any part on screen. The rendered spans are in reading order, so two binary searches
+ // find the ends; nothing loops over the whole window.
+ liteVisibleWordRange(center) {
+  const range = {from:center,to:center}, view = this.normalTextDisplay, spans = view.querySelectorAll('[data-index]');
+  if (!spans.length || view.clientHeight <= 0) return range;
+  const top = view.getBoundingClientRect().top, bottom = top + view.clientHeight;
+  const firstWhere = test => { let low=0, high=spans.length; while (low<high) { const mid=(low+high)>>1; if (test(spans[mid])) high=mid; else low=mid+1; } return low; };
+  const first = firstWhere(span => span.getBoundingClientRect().bottom >= top);
+  const beyond = firstWhere(span => span.getBoundingClientRect().top >= bottom);
+  if (first < beyond) {
+   range.from = Math.min(range.from, Number(spans[first].dataset.index));
+   range.to = Math.max(range.to, Number(spans[beyond-1].dataset.index));
+  }
+  return range;
+ }
+ // An auto name is "NN% — " and then exactly one of the two defaults for that bookmark's excerpt: the classic one (the
+ // first 32 characters) or the lite one (liteShortName). The percent is never compared.
+ isAutoNamedBookmark(bookmark) {
+  const match = /^\d+% — /.exec(String(bookmark?.name || ''));
+  if (!match) return false;
+  const rest = bookmark.name.slice(match[0].length).trim();
+  const excerpt = String(bookmark.excerpt || '').trim();
+  return rest === excerpt.slice(0, 32).trim() || rest === this.liteShortName(excerpt).trim();
+ }
+ // Lite excerpts start at the bookmarked word and run about twelve readable words on, so the first word is on the page.
+ // The classic site keeps its own makeExcerpt; this override exists only in lite.
+ bookmarkDefaults(index) {
+  const excerpt = this.liteExcerpt(index);
+  const wordNumber = this.wordOrdinalAtIndex(index);
+  const percent = Math.round((wordNumber / Math.max(this.countReadableWords(), 1)) * 100);
+  return { excerpt, name: `${percent}% — ${this.liteShortName(excerpt)}` };
+ }
+ liteExcerpt(index, count = 12) {
+  const words = [];
+  for (let at = Math.max(index, 0); at < this.words.length && words.length < count; at++) {
+   if (this.isReadableToken(this.words[at])) words.push(this.words[at]);
+  }
+  return words.join(' ');
+ }
+ // The name stops at a word boundary when it can (about 32 characters). It stays a prefix of the excerpt.
+ liteShortName(excerpt) {
+  if (excerpt.length <= 32) return excerpt;
+  const head = excerpt.slice(0, 33), at = head.lastIndexOf(' ');
+  return at >= 16 ? head.slice(0, at) : excerpt.slice(0, 32).trimEnd();
+ }
+ scheduleLiteBookmarkState() {
+  if (this.liteBookmarkFrame) return;
+  // One measurement per frame, however many word changes happen in it (speed reading calls this on every word).
+  this.liteBookmarkFrame = requestAnimationFrame(() => { this.liteBookmarkFrame = 0; this.renderLiteBookmarkState(); });
+ }
+ renderLiteBookmarkState() {
+  const buttons = ['liteBookmarkBtn','liteFocusBookmark'].map(id => this.el(id)).filter(Boolean);
+  if (!buttons.length) return;
+  const onPage = this.mode === 'normal' || this.mode === 'rsvp' ? this.liteBookmarksOnPage() : [];
+  const filled = onPage.length > 0;
+  const label = !filled ? this.lt('bookmarkAdd')
+   : onPage.length === 1 && this.isAutoNamedBookmark(onPage[0]) ? this.lt('bookmarkRemove') : this.lt('bookmarkOnPage');
+  const key = filled + '|' + label;
+  if (key === this.liteBookmarkKey) return;
+  this.liteBookmarkKey = key;
+  buttons.forEach(button => {
+   button.setAttribute('aria-pressed',String(filled)); button.setAttribute('aria-label',this.t('bookmark')); button.title = label;
+  });
+ }
+ renderLiteBookmarkCount() {
+  const button = this.el('liteOpenBookmarks');
+  if (!button) return;
+  const count = this.liteCurrentBookmarks().length;
+  button.textContent = count ? `${this.t('bookmarks')} · ${this.i18n.formatNumber(count)}` : this.t('bookmarks');
+ }
+ // The place, the book and the new record are fixed at the tap, before any await: in speed reading the words move on
+ // while the bookmark is saved. A retried save writes the same record, and a book switched during the save is never
+ // mixed with this one. The busy flag is set at the tap and released when the action ends. A tap within 400 ms of the
+ // last accepted one is ignored too: a double tap means "added", never "added and removed".
+ toggleLiteBookmark(trigger = null) {
+  const now = performance.now();
+  if (this.liteBookmarkBusy || !this.words?.length || now - (this.liteBookmarkTapAt ?? -Infinity) < 400) return;
+  this.liteBookmarkTapAt = now;
+  this.captureScrollPosition();
+  const place = this.currentIndex, bookId = this.currentBookId;
+  const onPage = this.liteBookmarksOnPage(place);
+  const plan = { bookId, onPage, trigger, bookmark: onPage.length ? null : this.liteNewBookmark(place),
+   bookGeneration: bookId ? this.getBookWriteGeneration(bookId) : null };
+  this.runLiteBookmarkTask((state) => this.applyLiteBookmarkToggle(plan, state));
+ }
+ // Every lite bookmark write runs here. A write that has not settled after liteBookmarkTimeoutMs (8 s) is given up: one
+ // localized error, and the busy flag is released. A late result then only updates the state, quietly. A storage error
+ // is logged in full and shown as the localized actionFailed text. withDbRecovery may run the task again; that is safe
+ // because every step writes the same record. The busy flag holds this run's number, so only this run can release it.
+ runLiteBookmarkTask(task) {
+  const run = (this.liteBookmarkRun = (this.liteBookmarkRun || 0) + 1);
+  const state = { expired: false }, timeout = Symbol('timeout');
+  let timer = 0;
+  this.liteBookmarkBusy = run;
+  const timedOut = new Promise((resolve) => {
+   timer = setTimeout(() => { state.expired = true; resolve(timeout); }, this.liteBookmarkTimeoutMs || 8000);
+  });
+  const work = Promise.resolve().then(() => this.withDbRecovery(() => task(state)));
+  work.catch((error) => { if (state.expired) console.error('Late bookmark action failed:', error); });
+  Promise.race([work, timedOut])
+   .then((result) => {
+    if (result !== timeout) return;
+    console.error('Bookmark action did not finish in time.');
+    this.showToast(this.t('actionFailed'), 'error');
+   })
+   .catch((error) => {
+    console.error(error);
+    if (!state.expired) this.showToast(this.t('actionFailed'), 'error');
+   })
+   .finally(() => {
+    clearTimeout(timer);
+    if (this.liteBookmarkBusy === run) this.liteBookmarkBusy = false;
+   });
+ }
+ async applyLiteBookmarkToggle(plan, state) {
+  if (!plan.onPage.length) {
+   const saved = await this.liteSaveBookmark(plan);
+   if (!saved) throw new Error('The bookmark was not saved.');
+   if (!state.expired) this.showToast(this.t('bookmarkAdded'));
+   return;
+  }
+  if (plan.onPage.length === 1 && this.isAutoNamedBookmark(plan.onPage[0])) {
+   const saved = await this.liteDeleteBookmark(plan.bookId, plan.onPage[0].id);
+   if (!saved) throw new Error('The bookmark was not removed.');
+   if (!state.expired) this.showToast(this.t('bookmarkRemoved'));
+   return;
+  }
+  // Several on this page, or one with a name of its own: nothing is removed silently; the list shows them.
+  await this.openBookmarksForCurrentBook(plan.trigger);
+ }
+ // The record a new lite bookmark is saved as: the same fields as the classic path, built once at the tap.
+ liteNewBookmark(place) {
+  const { excerpt, name } = this.bookmarkDefaults(place);
+  return { id: this.createId(), name, index: this.clampIndex(place, this.words.length), excerpt, createdAt: new Date().toISOString() };
+ }
+ // Saves to the tapped book. A retry finds the record already stored and adds nothing.
+ async liteSaveBookmark(plan) {
+  if (!plan.bookId) return null;
+  const savedBook = await this.mutateBook(plan.bookId, (latest) => {
+   if (latest.bookmarks.some((item) => item.id === plan.bookmark.id || item.index === plan.bookmark.index)) return latest;
+   const now = new Date().toISOString();
+   return { ...latest, currentIndex: plan.bookmark.index, bookmarks: [...latest.bookmarks, plan.bookmark], lastRead: now, updatedAt: now };
+  }, { bookGeneration: plan.bookGeneration });
+  return this.liteAfterWrite(savedBook);
+ }
+ // Removes one bookmark from the tapped book. A retry finds it already gone and changes nothing.
+ async liteDeleteBookmark(bookId, bookmarkId) {
+  if (!bookId) return null;
+  const savedBook = await this.mutateBook(bookId, (latest) => {
+   if (!latest.bookmarks.some((item) => item.id === bookmarkId)) return latest;
+   return { ...latest, bookmarks: latest.bookmarks.filter((item) => item.id !== bookmarkId), updatedAt: new Date().toISOString() };
+  });
+  return this.liteAfterWrite(savedBook);
+ }
+ // After a committed write the in-memory library takes the saved book, so the ribbon and Contents follow it even if the
+ // library reload fails. That failure is logged, not shown: the bookmark is stored.
+ async liteAfterWrite(savedBook) {
+  if (!savedBook) return null;
+  this.updateBookInMemory(savedBook);
+  try { await this.loadLibrary(); }
+  catch (error) { console.warn('Bookmark saved; the library reload failed:', error); }
+  this.renderLiteBookmarkCount();
+  this.scheduleLiteBookmarkState();
+  if (this.isBookmarksListOpen() && this.bookmarksModalBookId === savedBook.id) this.renderBookmarks(savedBook);
+  return savedBook;
+ }
+ // Lite rows: one button that goes to the place, and one quiet delete icon. An auto-named bookmark shows its excerpt as
+ // the title; a named one shows the name, with the excerpt under it on one line. Meta: "14% · 28 дек.".
+ buildBookmarkItem(book, bookmark, ordinalAt) {
+  const item = document.createElement('li');
+  item.className = 'bookmark-item';
+  const auto = this.isAutoNamedBookmark(bookmark);
+  const heading = auto ? (bookmark.excerpt || bookmark.name) : bookmark.name;
+  const open = document.createElement('button');
+  open.type = 'button'; open.className = 'bookmark-open';
+  open.addEventListener('click', () => this.runAsync(() => this.goToBookmark(book.id, bookmark.id)));
+  const title = document.createElement('span'); title.className = 'bookmark-title'; title.textContent = heading;
+  open.append(title);
+  if (!auto && bookmark.excerpt) {
+   const excerpt = document.createElement('span'); excerpt.className = 'bookmark-excerpt'; excerpt.textContent = bookmark.excerpt;
+   open.append(excerpt);
+  }
+  const meta = document.createElement('span'); meta.className = 'bookmark-meta'; meta.textContent = this.liteBookmarkMeta(book, bookmark, ordinalAt);
+  open.append(meta);
+  const remove = document.createElement('button');
+  remove.type = 'button'; remove.className = 'bookmark-delete';
+  remove.title = `${this.t('delete')}: ${heading}`;
+  remove.setAttribute('aria-label', `${this.t('delete')}: ${heading}`);
+  remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.9 12.2h9.2L17.5 7M10 10.8v5.4M14 10.8v5.4"/></svg>';
+  remove.addEventListener('click', () => this.runLiteBookmarkTask((state) => this.removeLiteBookmarkRow(book, bookmark, item, state)));
+  item.append(open, remove);
+  return item;
+ }
+ // "14% · 28 дек.": the share of the book, then the day and short month. The year is added only when it is not this year.
+ liteBookmarkMeta(book, bookmark, ordinalAt) {
+  const wordNumber = ordinalAt(bookmark.index);
+  const progress = book.wordCount > 0 ? Math.round((wordNumber / book.wordCount) * 100) : 0;
+  const created = new Date(bookmark.createdAt);
+  if (Number.isNaN(created.getTime())) return `${progress}%`;
+  const thisYear = created.getFullYear() === new Date().getFullYear();
+  const options = thisYear ? {day:'numeric',month:'short'} : {day:'numeric',month:'short',year:'numeric'};
+  return `${progress}% · ${this.i18n.formatDate(created, options)}`;
+ }
+ // The list is rebuilt after a delete. Focus goes to the row that took the deleted one's place, else to Close.
+ async removeLiteBookmarkRow(book, bookmark, item, state) {
+  const at = [...this.bookmarksList.children].indexOf(item);
+  const saved = await this.liteDeleteBookmark(book.id, bookmark.id);
+  if (!saved) throw new Error('The bookmark was not removed.');
+  if (state.expired) return;
+  const next = this.bookmarksList.children[at]?.querySelector('.bookmark-open');
+  (next || this.closeBookmarksBtn).focus();
+ }
  showSection(section) {
   if (section === 'library') section = 'input';
   const views = {input:this.textInputSection,normal:this.normalReadingSection,rsvp:this.rsvpReadingSection};
@@ -675,6 +925,7 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   if (section !== 'input') window.scrollTo(0,0);
   this.updateFocusEntry();
   this.updateDocumentTitle();
+  this.scheduleLiteBookmarkState();
  }
  async restoreLastSession() {
   await super.restoreLastSession();

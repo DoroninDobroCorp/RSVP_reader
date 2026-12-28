@@ -84,17 +84,17 @@ try {
 
     // 2. Verify static assets return HTTP 200 (VAL-R4-PWA-001)
     const staticAssets = [
-      '/lite.css?v=63',
-      '/lite.js?v=63',
-      '/lite-core.js?v=63',
-      '/lite-base-url.js?v=63',
-      '/lite-web-boot.js?v=63',
-      '/style.css?v=63',
-      '/app-base-url.js?v=63',
-      '/i18n.js?v=63',
-      '/app.js?v=63',
-      '/epub-parser.js?v=63',
-      '/vendor/jszip.min.js?v=63',
+      '/lite.css?v=64',
+      '/lite.js?v=64',
+      '/lite-core.js?v=64',
+      '/lite-base-url.js?v=64',
+      '/lite-web-boot.js?v=64',
+      '/style.css?v=64',
+      '/app-base-url.js?v=64',
+      '/i18n.js?v=64',
+      '/app.js?v=64',
+      '/epub-parser.js?v=64',
+      '/vendor/jszip.min.js?v=64',
       '/assets/icons/app-icon-32.png',
       '/assets/icons/app-icon-64.png',
       '/assets/icons/app-icon-180.png',
@@ -132,8 +132,8 @@ try {
 
     const match = swCode.match(/const APP_SHELL = \[([\s\S]*?)\];/);
     assert.ok(match, 'service-worker.js must define APP_SHELL');
-    const ASSET_VERSION = 'v=63';
-    const precacheList = eval(`const ASSET_VERSION = 'v=63'; [${match[1]}]`);
+    const ASSET_VERSION = 'v=64';
+    const precacheList = eval(`const ASSET_VERSION = 'v=64'; [${match[1]}]`);
 
     for (const relAsset of precacheList) {
       const resolvedUrl = new URL(relAsset, swUrl).href;
@@ -148,7 +148,7 @@ try {
       assert.equal(swScope, '/rsvp/', 'Service Worker scope under subpath /rsvp must be /rsvp/');
     }
 
-    const appJsUrl = `${baseUrl}/app.js?v=63`;
+    const appJsUrl = `${baseUrl}/app.js?v=64`;
     const appJsRes = await fetch(appJsUrl);
     assert.equal(appJsRes.status, 200, `app.js must return 200 at ${appJsUrl}`);
     const appJsCode = await appJsRes.text();
