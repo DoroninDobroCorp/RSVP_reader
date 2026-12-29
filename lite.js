@@ -127,6 +127,35 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   text.focus({ preventScroll: true });
   if (document.activeElement !== text) delete text.dataset.quietFocus;
  }
+ // In the app the keyboard lies over the page, and iOS may also slide the page up. The sheets keep
+ // to the part that is still visible (lite.css, --covered-top and --covered-bottom).
+ keepSheetsAboveKeyboard() {
+  const viewport = window.visualViewport;
+  if (!viewport || !this.isNativePlatform()) return;
+  let top = 0, bottom = 0, settled = null;
+  const place = () => {
+   const nextTop = Math.max(0, Math.round(viewport.offsetTop));
+   const nextBottom = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
+   if (nextTop === top && nextBottom === bottom) return;
+   top = nextTop; bottom = nextBottom;
+   document.documentElement.style.setProperty('--covered-top', top + 'px');
+   document.documentElement.style.setProperty('--covered-bottom', bottom + 'px');
+   if (bottom) this.revealFieldInSheet(document.activeElement);
+  };
+  // The last event may come while the keyboard is still moving, so measure once more when it stands.
+  const update = () => { place(); clearTimeout(settled); settled = setTimeout(place, 400); };
+  viewport.addEventListener('resize', update);
+  viewport.addEventListener('scroll', update);
+ }
+ // Scrolls only the sheet: scrollIntoView would slide the whole page as well.
+ revealFieldInSheet(field) {
+  const sheet = field?.closest?.('.sheet');
+  if (!sheet) return;
+  const box = field.getBoundingClientRect(), frame = sheet.getBoundingClientRect();
+  const start = sheet.querySelector('.sheet-header')?.getBoundingClientRect().bottom ?? frame.top;
+  const hidden = Math.min(box.bottom + 8 - frame.bottom, box.top - 8 - start);
+  if (hidden > 0) sheet.scrollTop += hidden;
+ }
  // The tab names the open book on the web.
  updateDocumentTitle() {
   if (this.isNativePlatform()) return;
@@ -149,6 +178,7 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   this.currentTheme = localStorage.getItem('rsvp_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day');
   this.applyTheme(this.currentTheme);
   this.localizeLite();
+  this.keepSheetsAboveKeyboard();
   on('loadFileBtn','click',() => { if(this.litePickerBusy) return; this.openFilePicker(this.fileInput); });
   // Keep the chosen files before the input is reset, so an action retried after a storage
   // reconnect still has its file.
@@ -311,6 +341,9 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   });
   window.addEventListener('pagehide',() => this.handleAppPause());
   window.addEventListener('pageshow',() => { this.leavingForSite = false; });
+  // The policy and support pages are always dark.
+  window.addEventListener('pagehide',() => this.colorStatusBar('DARK'));
+  window.addEventListener('pageshow',event => { if (event.persisted) this.applyTheme(this.currentTheme); });
   window.addEventListener('resize',() => { if (this.mode === 'rsvp') this.displayCurrentWord(); this.scheduleLiteBookmarkState(); });
   ['wheel','touchmove'].forEach(type => this.normalTextDisplay.addEventListener(type,() => { this.liteUserScrolling = true; },{passive:true}));
   this.normalTextDisplay.addEventListener('pointerdown',event => {
@@ -377,8 +410,14 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   const url = new URL(location.href); url.searchParams.set('lang',this.i18n.language); history.replaceState(null,'',url);
   this.localizeLite(); this.renderLibrary(); this.updateContinueCard();
  }
+ // The page reaches under the clock and battery, so their color follows the page, not the phone's own mode.
+ colorStatusBar(style) {
+  if (!this.isNativePlatform()) return;
+  window.Capacitor?.Plugins?.SystemBars?.setStyle({style})?.catch?.(error => console.warn('Could not color the status bar:',error));
+ }
  applyTheme(theme) {
   super.applyTheme(theme);
+  this.colorStatusBar(theme === 'night' ? 'DARK' : 'LIGHT');
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content',theme === 'night' ? '#1c221f' : '#f8f7f2');
  }
  loadSettingsToForm() {

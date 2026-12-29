@@ -1664,7 +1664,7 @@ input:focus {
 }
 
 .legal-page {
-    width: min(860px, calc(100% - 32px));
+    width: min(860px, calc(100% - 2 * max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px))));
     margin: 0 auto;
     padding: max(24px, env(safe-area-inset-top)) 0 max(48px, env(safe-area-inset-bottom));
 }

@@ -16,6 +16,10 @@ const config=JSON.parse(nativeConfig);
 assert.equal(config.appId,productConfig.ios.currentBundleIdentifier);
 assert.ok(!config.server?.url,'Native bundle must not load a remote website');
 assert.ok(!config.server?.allowNavigation?.length,'Native bundle must not allow arbitrary remote navigation');
+for (const [name,shell] of [['capacitor.config.json',JSON.parse(await read('capacitor.config.json'))],['ios/App/App/capacitor.config.json',config]]) {
+ assert.equal(shell.ios?.contentInset,'never',name+': the page adds the safe-area space itself; a native inset on top of it leaves strips above and below the page');
+ assert.ok(!shell.ios?.backgroundColor,name+': a fixed native background shows through as a foreign color; the system one follows light and dark');
+}
 assert.ok(project.includes('PRODUCT_BUNDLE_IDENTIFIER = '+productConfig.ios.currentBundleIdentifier+';'));
 assert.ok(project.includes('MARKETING_VERSION = '+productConfig.versions.ios+';'));
 assert.ok(project.includes('CURRENT_PROJECT_VERSION = '+productConfig.versions.iosBuild+';'));

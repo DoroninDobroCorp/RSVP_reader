@@ -6,8 +6,7 @@
     "iosScheme": "capacitor"
   },
   "ios": {
-    "backgroundColor": "#0b1220",
-    "contentInset": "automatic",
+    "contentInset": "never",
     "preferredContentMode": "mobile"
   }
 }

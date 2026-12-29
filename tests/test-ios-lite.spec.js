@@ -144,3 +144,50 @@ test('coming back to a book in the app draws no focus ring around the text',asyn
  expect(await text.evaluate(el=>el.matches(':focus-visible'))).toBe(true);
  expect(await text.evaluate(el=>getComputedStyle(el).outlineStyle)).toBe('none');
 });
+
+test('a sheet in the app keeps to the part above the keyboard and comes back down',async({page})=>{
+ await page.goto(origin+'/index.html?lang=ru');await ready(page);
+ await page.locator('#litePasteBtn').click();
+ const sheet=page.locator('.modal.active .sheet');
+ await expect(sheet).toBeVisible();
+ const box=()=>sheet.evaluate(el=>{const r=el.getBoundingClientRect();return{top:Math.round(r.top),below:Math.round(innerHeight-r.bottom)};});
+ expect((await box()).below).toBe(0);
+ const keyboard=(height,slide=0)=>page.evaluate(([px,up])=>{
+  Object.defineProperty(visualViewport,'height',{configurable:true,value:innerHeight-px});
+  Object.defineProperty(visualViewport,'offsetTop',{configurable:true,value:up});
+  visualViewport.dispatchEvent(new Event('resize'));
+ },[height,slide]);
+ await page.locator('#litePasteText').focus();
+ await keyboard(520);
+ expect((await box()).below).toBe(520);
+ expect((await box()).top).toBeGreaterThanOrEqual(12);
+ // The start of the field stays in sight under the sheet's header.
+ const field=await sheet.evaluate(el=>{const f=el.querySelector('#litePasteText').getBoundingClientRect();return{top:f.top,header:el.querySelector('.sheet-header').getBoundingClientRect().bottom,bottom:el.getBoundingClientRect().bottom};});
+ expect(field.top).toBeGreaterThanOrEqual(field.header);expect(field.top).toBeLessThan(field.bottom-40);
+ // iOS slid the page up by 60 as well: the sheet follows the visible part.
+ await keyboard(520,60);
+ expect((await box()).below).toBe(460);
+ expect((await box()).top).toBeGreaterThanOrEqual(72);
+ // A value that changes without a further event is picked up once the keyboard stands still.
+ await page.evaluate(()=>Object.defineProperty(visualViewport,'offsetTop',{configurable:true,value:0}));
+ await expect.poll(async()=>(await box()).below).toBe(520);
+ await keyboard(0);
+ expect((await box()).below).toBe(0);
+});
+
+test('the clock and battery follow the page theme, and turn light on the dark policy page',async({page})=>{
+ await page.addInitScript(()=>{window.Capacitor.Plugins.SystemBars={setStyle:async o=>{sessionStorage.setItem('__bar',(sessionStorage.getItem('__bar')||'')+o.style+' ');}};});
+ const styles=()=>page.evaluate(()=>sessionStorage.getItem('__bar').trim().split(' '));
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.goto(origin+'/index.html?lang=ru');await ready(page);
+ expect((await styles()).at(-1)).toBe('DARK');
+ await page.locator('#settingsBtn').click();
+ await page.locator('#themeDayBtn').click();
+ expect((await styles()).at(-1)).toBe('LIGHT');
+ await page.locator('.modal.active .sheet-header button').click();
+ await page.locator('.home-footer a').click();
+ await expect(page.locator('.legal-page')).toBeVisible();
+ expect((await styles()).at(-1)).toBe('DARK');
+ await page.locator('.legal-back').click();await ready(page);
+ expect((await styles()).at(-1)).toBe('LIGHT');
+});

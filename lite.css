@@ -124,3 +124,8 @@ input[type=range]::-moz-range-thumb{height:20px;width:20px;border:0;border-radiu
 html[data-lite-book=pending] main{visibility:hidden}
 /* The text box is focused programmatically when a book opens; it is a scroller, not a control. */
 .normal-text[data-quiet-focus]:focus{outline:none}
+/* --covered-top, --covered-bottom: the parts of the page hidden while the app's keyboard is up
+   (lite.js, keepSheetsAboveKeyboard). */
+.modal{padding-top:calc(12px + var(--safe-top) + var(--covered-top,0px));padding-bottom:var(--covered-bottom,0px)}
+.sheet{padding-bottom:max(0px,var(--safe-bottom) - var(--covered-bottom,0px))}
+@media(min-width:700px){.modal{padding-top:calc(24px + var(--covered-top,0px));padding-bottom:calc(24px + var(--covered-bottom,0px))}.sheet{max-height:calc(100dvh - 48px - var(--covered-top,0px) - var(--covered-bottom,0px))}}
