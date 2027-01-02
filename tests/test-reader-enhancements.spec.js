@@ -339,10 +339,14 @@ test('lite reader: Space always toggles play/pause and arrows adjust speed after
  // Closing settings returns focus to the settings button; Space must resume playback instead of reopening settings.
  await page.locator('#liteFocusSettings').click();
  await expect(page.locator('#settingsModal')).toHaveClass(/active/);
+ await expect(page.locator('#closeSettingsBtn')).toBeFocused();
+ await page.locator('#wpmInput').focus();
  await page.keyboard.press('Space');
+ await expect(page.locator('#settingsModal')).toHaveClass(/active/);
  expect(await page.evaluate(()=>rsvpReader.isPlaying)).toBe(false);
  await page.keyboard.press('Escape');
  await expect(page.locator('#settingsModal')).not.toHaveClass(/active/);
+ await expect(page.locator('#liteFocusSettings')).toBeFocused();
  await page.keyboard.press('Space');
  await expect(page.locator('#settingsModal')).not.toHaveClass(/active/);
  expect(await page.evaluate(()=>rsvpReader.isPlaying)).toBe(true);
@@ -365,6 +369,7 @@ test('classic reader: Space always toggles play/pause and arrows adjust speed af
  await expect(page.locator('#normalReadingSection')).toBeVisible();
  await page.locator('#startRSVPBtn').click();
  await expect(page.locator('#rsvpReadingSection')).toBeVisible();
+ await page.locator('#playPauseBtn').click();
  await expect.poll(()=>page.evaluate(()=>rsvpReader.isPlaying)).toBe(true);
 
  // Clicking + leaves focus on #nextWordBtn; Space must pause without changing speed again.

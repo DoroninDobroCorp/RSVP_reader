@@ -5462,9 +5462,8 @@ class RSVPReader {
         if (element.isContentEditable || element.closest('textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]')) {
             return true;
         }
-        const input = element.closest('input');
-        if (!input) return false;
-        const type = (input.getAttribute('type') || input.type || 'text').toLowerCase();
+        if (element.tagName !== 'INPUT') return false;
+        const type = (element.type || 'text').toLowerCase();
         return !['range', 'button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'color', 'hidden'].includes(type);
     }
 
