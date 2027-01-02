@@ -5456,6 +5456,18 @@ class RSVPReader {
         return mins === 0 ? this.t('hours', { count: hours }) : this.t('hoursMinutes', { hours, minutes: mins });
     }
 
+    isTextEntryTarget(target) {
+        const element = target instanceof Element ? target : null;
+        if (!element) return false;
+        if (element.isContentEditable || element.closest('textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]')) {
+            return true;
+        }
+        const input = element.closest('input');
+        if (!input) return false;
+        const type = (input.getAttribute('type') || input.type || 'text').toLowerCase();
+        return !['range', 'button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'color', 'hidden'].includes(type);
+    }
+
     handleKeyboard(event) {
         if (this.activeModal) {
             if (event.key === 'Escape') {
@@ -5467,7 +5479,7 @@ class RSVPReader {
             return;
         }
 
-        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return;
+        if (this.isTextEntryTarget(event.target)) return;
 
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f' && ['normal', 'rsvp'].includes(this.mode)) {
             event.preventDefault();
@@ -5483,35 +5495,32 @@ class RSVPReader {
             return;
         }
 
-        if (event.code === 'Space') {
+        const hasModifier = event.altKey || event.ctrlKey || event.metaKey;
+
+        if (event.code === 'Space' && !hasModifier && (this.mode === 'normal' || this.mode === 'rsvp')) {
             event.preventDefault();
+            if (event.repeat) return;
 
             if (this.mode === 'normal') {
                 this.startRSVP();
-            } else if (this.mode === 'rsvp') {
+            } else {
                 this.togglePlayPause();
             }
             return;
         }
 
-        if (this.mode !== 'rsvp') return;
+        if (this.mode !== 'rsvp' || hasModifier) return;
 
         switch (event.code) {
             case 'ArrowUp':
+            case 'ArrowRight':
                 event.preventDefault();
                 this.adjustSpeed(20, this.nextWordBtn);
                 break;
             case 'ArrowDown':
-                event.preventDefault();
-                this.adjustSpeed(-20, this.prevWordBtn);
-                break;
             case 'ArrowLeft':
                 event.preventDefault();
                 this.adjustSpeed(-20, this.prevWordBtn);
-                break;
-            case 'ArrowRight':
-                event.preventDefault();
-                this.adjustSpeed(20, this.nextWordBtn);
                 break;
             case 'KeyR':
             case 'Backspace':
@@ -5522,7 +5531,7 @@ class RSVPReader {
             case 'KeyK':
             case 'KeyP':
                 event.preventDefault();
-                this.togglePlayPause();
+                if (!event.repeat) this.togglePlayPause();
                 break;
             case 'Escape':
                 event.preventDefault();

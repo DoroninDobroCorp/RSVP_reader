@@ -309,30 +309,33 @@ window.HummingReadLite = class HummingReadLite extends RSVPReader {
   document.addEventListener('keydown',event => {
    if (event.key === 'Escape' || event.key === 'Tab') { super.handleKeyboard(event); return; }
    const target=event.target instanceof Element ? event.target : null;
-   if (this.activeModal || target?.closest('input,textarea,select,a,[contenteditable]')) return;
+   if (this.activeModal || this.isTextEntryTarget(target)) return;
    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='f' && ['normal','rsvp'].includes(this.mode)) {
     event.preventDefault();
     if(this.mode==='rsvp') this.stopRSVP();
     this.openModal(this.el('liteSearchModal'),this.searchInput,target); return;
    }
-   if (event.code==='Space' && target?.closest('button')) return;
-   if (this.mode==='rsvp') {super.handleKeyboard(event); return;}
-   if (this.mode==='normal' && !this.isNativePlatform() && !event.altKey && !event.ctrlKey && !event.metaKey) {
-    const step={ArrowRight:1,PageDown:1,ArrowLeft:-1,PageUp:-1}[event.key];
-    if (step) { event.preventDefault(); this.turnPage(step); return; }
-    if (['ArrowUp','ArrowDown','Home','End'].includes(event.key)) {
-     // With the text focused the browser scrolls it. From a control the text scrolls and the focus stays where it is.
-     // The place is saved from the scroll that follows.
-     this.liteUserScrolling=true;
-     if (document.activeElement===this.normalTextDisplay) return;
-     event.preventDefault();
-     const view=this.normalTextDisplay, max=Math.max(0,view.scrollHeight-view.clientHeight), lines=2*this.textLineHeight();
-     const top={ArrowDown:view.scrollTop+lines,ArrowUp:view.scrollTop-lines,Home:0,End:max}[event.key];
-     view.scrollTo({top:Math.max(0,Math.min(max,top)),behavior:'auto'}); return;
+   if (this.mode==='rsvp') { super.handleKeyboard(event); return; }
+   if (target?.closest('a')) return;
+   if (this.mode==='normal' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (!this.isNativePlatform()) {
+     const step={ArrowRight:1,PageDown:1,ArrowLeft:-1,PageUp:-1}[event.key];
+     if (step) { event.preventDefault(); this.turnPage(step); return; }
+     if (['ArrowUp','ArrowDown','Home','End'].includes(event.key)) {
+      // With the text focused the browser scrolls it. From a control the text scrolls and the focus stays where it is.
+      // The place is saved from the scroll that follows.
+      this.liteUserScrolling=true;
+      if (document.activeElement===this.normalTextDisplay) return;
+      event.preventDefault();
+      const view=this.normalTextDisplay, max=Math.max(0,view.scrollHeight-view.clientHeight), lines=2*this.textLineHeight();
+      const top={ArrowDown:view.scrollTop+lines,ArrowUp:view.scrollTop-lines,Home:0,End:max}[event.key];
+      view.scrollTo({top:Math.max(0,Math.min(max,top)),behavior:'auto'}); return;
+     }
     }
-   }
-   if (event.code==='Space' && this.mode==='normal') {
-    event.preventDefault(); this.captureScrollPosition(); this.startRSVP();
+    if (event.code==='Space') {
+     event.preventDefault();
+     if (!event.repeat) { this.captureScrollPosition(); this.startRSVP(); }
+    }
    }
   });
   document.addEventListener('visibilitychange',() => {

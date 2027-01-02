@@ -298,3 +298,110 @@ test('a book shared with the full reader keeps its clickable notes and does not 
  });
  await expect(page.locator('.reader-inline-note')).toHaveCount(0);
 });
+
+test('lite reader: Space always toggles play/pause and arrows adjust speed after clicking speed buttons or scrubber',async({page})=>{
+ await ready(page);
+ await openText(page,'One two three four five six seven eight nine ten eleven twelve. '.repeat(25));
+ await page.locator('#startRSVPBtn').click();
+ await expect(page.locator('#rsvpReadingSection')).toBeVisible();
+ await page.locator('#playPauseBtn').click();
+ await expect.poll(()=>page.evaluate(()=>rsvpReader.isPlaying)).toBe(true);
+
+ // Clicking + leaves focus on #nextWordBtn; Space must pause without changing speed again.
+ await page.locator('#nextWordBtn').click();
+ expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(370);
+ await page.keyboard.press('Space');
+ expect(await page.evaluate(()=>({playing:rsvpReader.isPlaying,wpm:rsvpReader.settings.wpm}))).toEqual({playing:false,wpm:370});
+
+ // Clicking - leaves focus on #prevWordBtn; Space must resume without changing speed again.
+ await page.locator('#prevWordBtn').click();
+ expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(350);
+ await page.keyboard.press('Space');
+ expect(await page.evaluate(()=>({playing:rsvpReader.isPlaying,wpm:rsvpReader.settings.wpm}))).toEqual({playing:true,wpm:350});
+
+ // Arrow keys adjust speed cleanly in single 20-WPM steps while a speed button is focused.
+ await page.keyboard.press('ArrowUp');expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(370);
+ await page.keyboard.press('ArrowRight');expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(390);
+ await page.keyboard.press('ArrowDown');expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(370);
+ await page.keyboard.press('ArrowLeft');expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(350);
+
+ // Focusing the range scrubber still allows Space to pause/resume and arrows to change speed without scrubbing.
+ await page.locator('#rsvpScrubber').focus();
+ const scrubberBefore=await page.locator('#rsvpScrubber').inputValue();
+ await page.keyboard.press('Space');
+ expect(await page.evaluate(()=>rsvpReader.isPlaying)).toBe(false);
+ await page.keyboard.press('ArrowUp');
+ expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(370);
+ expect(await page.locator('#rsvpScrubber').inputValue()).toBe(scrubberBefore);
+ await page.keyboard.press('ArrowDown');
+ expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(350);
+
+ // Closing settings returns focus to the settings button; Space must resume playback instead of reopening settings.
+ await page.locator('#liteFocusSettings').click();
+ await expect(page.locator('#settingsModal')).toHaveClass(/active/);
+ await page.keyboard.press('Space');
+ expect(await page.evaluate(()=>rsvpReader.isPlaying)).toBe(false);
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#settingsModal')).not.toHaveClass(/active/);
+ await page.keyboard.press('Space');
+ await expect(page.locator('#settingsModal')).not.toHaveClass(/active/);
+ expect(await page.evaluate(()=>rsvpReader.isPlaying)).toBe(true);
+
+ // Search input still accepts literal Space without starting RSVP.
+ await page.keyboard.press('Control+f');
+ await expect(page.locator('#liteSearchModal')).toBeVisible();
+ await page.locator('#searchInput').focus();
+ await page.keyboard.type('one two');
+ await expect(page.locator('#searchInput')).toHaveValue('one two');
+ expect(await page.evaluate(()=>rsvpReader.mode)).toBe('normal');
+});
+
+test('classic reader: Space always toggles play/pause and arrows adjust speed after clicking speed buttons or scrubber',async({page})=>{
+ await page.goto('/?reader=classic&lang=en');
+ await page.waitForFunction(()=>window.rsvpReader && window.rsvpReader.ready);
+ await page.evaluate(()=>window.rsvpReader.ready);
+ await page.locator('#textInput').fill('One two three four five six seven eight nine ten eleven twelve. '.repeat(25));
+ await page.locator('#startReadingBtn').click();
+ await expect(page.locator('#normalReadingSection')).toBeVisible();
+ await page.locator('#startRSVPBtn').click();
+ await expect(page.locator('#rsvpReadingSection')).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>rsvpReader.isPlaying)).toBe(true);
+
+ // Clicking + leaves focus on #nextWordBtn; Space must pause without changing speed again.
+ await page.locator('#nextWordBtn').click();
+ expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(370);
+ await page.keyboard.press('Space');
+ expect(await page.evaluate(()=>({playing:rsvpReader.isPlaying,wpm:rsvpReader.settings.wpm}))).toEqual({playing:false,wpm:370});
+
+ // Clicking - leaves focus on #prevWordBtn; Space must resume without changing speed again.
+ await page.locator('#prevWordBtn').click();
+ expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(350);
+ await page.keyboard.press('Space');
+ expect(await page.evaluate(()=>({playing:rsvpReader.isPlaying,wpm:rsvpReader.settings.wpm}))).toEqual({playing:true,wpm:350});
+
+ // Arrow keys adjust speed cleanly while a speed button is focused.
+ await page.keyboard.press('ArrowUp');expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(370);
+ await page.keyboard.press('ArrowRight');expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(390);
+ await page.keyboard.press('ArrowDown');expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(370);
+ await page.keyboard.press('ArrowLeft');expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(350);
+
+ // Focusing the range scrubber still allows Space to pause and arrows to change speed without scrubbing.
+ await page.locator('#rsvpScrubber').focus();
+ const scrubberBefore=await page.locator('#rsvpScrubber').inputValue();
+ await page.keyboard.press('Space');
+ expect(await page.evaluate(()=>rsvpReader.isPlaying)).toBe(false);
+ await page.keyboard.press('ArrowUp');
+ expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(370);
+ expect(await page.locator('#rsvpScrubber').inputValue()).toBe(scrubberBefore);
+ await page.keyboard.press('ArrowDown');
+ expect(await page.evaluate(()=>rsvpReader.settings.wpm)).toBe(350);
+
+ // Inline search input in normal mode still accepts literal Space.
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#normalReadingSection')).toBeVisible();
+ await page.locator('#globalSearchBtn').click();
+ await page.locator('#searchInput').focus();
+ await page.keyboard.type('three four');
+ await expect(page.locator('#searchInput')).toHaveValue('three four');
+ expect(await page.evaluate(()=>rsvpReader.mode)).toBe('normal');
+});
